@@ -3,6 +3,7 @@ package com.xiaoliu.yuno.feature.player
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xiaoliu.yuno.core.model.Lyrics
+import com.xiaoliu.yuno.core.model.PlaybackClock
 import com.xiaoliu.yuno.core.model.PlaybackState
 import com.xiaoliu.yuno.core.model.RepeatMode
 import com.xiaoliu.yuno.core.model.Track
@@ -39,7 +40,12 @@ class PlayerViewModel(
         .map { it.currentTrack }
         .distinctUntilChanged()
 
-    /** 50ms 一条的高频进度流 —— 只允许进度条、迷你进度线、当前行歌词订阅它 */
+    /** 高频画面使用的时钟；轮询只校准锚点，帧内位置由界面推算。 */
+    val clockFlow: Flow<PlaybackClock> = playback
+        .map { it.clock }
+        .distinctUntilChanged()
+
+    /** 低频界面（例如时间文本）使用的采样进度。 */
     val positionMsFlow: Flow<Long> = playback
         .map { it.positionMs }
         .distinctUntilChanged()

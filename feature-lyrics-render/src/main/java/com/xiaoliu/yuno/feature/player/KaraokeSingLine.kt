@@ -37,7 +37,6 @@ fun KaraokeSingLine(
     maxLines: Int = 3,
     modifier: Modifier = Modifier
 ) {
-    val pos = positionMs.value
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val text = line.plainText
@@ -83,6 +82,7 @@ fun KaraokeSingLine(
             .then(modifier)
     ) {
         if (text.isEmpty()) return@Canvas
+        val pos = positionMs.value
 
         for (i in chars.indices) {
             val cell = cells[i]

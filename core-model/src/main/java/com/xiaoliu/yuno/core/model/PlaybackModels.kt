@@ -21,7 +21,8 @@ data class PlaybackState(
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val queue: List<Track> = emptyList(),
-    val queueIndex: Int = -1
+    val queueIndex: Int = -1,
+    val clock: PlaybackClock = PlaybackClock()
 ) {
     val hasTrack: Boolean get() = currentTrack != null
 

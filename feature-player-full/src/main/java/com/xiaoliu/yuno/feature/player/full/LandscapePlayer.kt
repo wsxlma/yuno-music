@@ -59,6 +59,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.xiaoliu.yuno.core.model.LyricsTimeline
+import com.xiaoliu.yuno.core.model.PlaybackClock
 import com.xiaoliu.yuno.core.model.Track
 import com.xiaoliu.yuno.core.ui.component.FlowingPaletteBackground
 import com.xiaoliu.yuno.feature.player.WheelLyrics
@@ -99,8 +100,8 @@ fun LandscapePlayerOverlay(
     val lyrics by vm.lyrics.collectAsStateWithLifecycle()
     val timeline = remember(lyrics) { lyrics?.let { LyricsTimeline(it.lines) } }
     val palette = rememberArtworkPalette(track?.artworkUrl)
-    val positionState: State<Long> =
-        vm.positionMsFlow.collectAsStateWithLifecycle(initialValue = 0L)
+    val clockState = vm.clockFlow.collectAsStateWithLifecycle(initialValue = PlaybackClock())
+    val positionState = rememberFramePosition(clockState)
 
     // 进入时强制横屏，退出恢复竖屏；同时锁屏（真机需求：全屏歌词页不能自动熄屏）
     val context = LocalContext.current
