@@ -470,7 +470,6 @@ private fun KaraokeLine(
         return
     }
 
-    val pos = positionMs.value
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val text = line.plainText
@@ -525,6 +524,7 @@ private fun KaraokeLine(
                 .graphicsLayer { alpha = INACTIVE_ALPHA + (1f - INACTIVE_ALPHA) * focus }
         ) {
             if (text.isEmpty()) return@Canvas
+            val pos = positionMs.value
 
             for (i in chars.indices) {
                 val cell = cells[i]
@@ -607,36 +607,25 @@ fun drawChar(
         //    这里改成：不能裁剪时**用 alpha 渐变代替裁剪**，同样是从暗到亮连续过渡。
         if (reveal > 0f && reveal < 1f) {
             if (canClip && cell.safeWidth > 0f) {
-                // ── 漫反射边缘（真机 Beta12）────────────────────────────
-                // 官方的渐亮是"光源扫过去"：亮区边界往右一段渐渐暗下去，
-                // 不是一条垂直硬线。
-                //
-                // ⚠️ Beta11 我用 Brush.horizontalGradient 做，结果整个字
-                // 一起亮（渐变采样空间和字的实际绘制范围没对齐）。
-                // 现在退回 **clipRect**（Beta10 验证过是对的），
-                // 用「多层切片递增 alpha」叠出柔边 —— 不依赖渐变坐标语义。
-                val feather = 0.5f                    // 羽化宽度（占字宽）
-                val edge = reveal.coerceIn(0f, 1f)
-                val from = (edge - feather).coerceAtLeast(0f)
-                val steps = 6
-                for (k in 0..steps) {
-                    val t = from + (edge - from) * k / steps   // 裁到哪
-                    val a = (k.toFloat() / steps)             // 这一层多亮
-                    if (a <= 0f) continue
-                    val w = cell.safeWidth * t
-                    clipRect(
-                        cell.left - CHAR_GAP / 2f,
-                        cell.top - CHAR_GAP / 2f,
-                        cell.left + w + CHAR_GAP / 2f,
-                        cell.bottom + CHAR_GAP / 2f
-                    ) {
-                        drawText(
-                            textLayoutResult = layout,
-                            color = Color.White.copy(alpha = a),
-                            topLeft = at
-                        )
-                    }
-                }
+                // ── 蔓延的光（任务 3）──────────────────────────────────
+                // 不再用多层矩形裁剪切出硬边。亮层是一段横向渐变：
+                // 头部左侧全亮，过渡带宽度 = 字宽 × SpreadLight.FEATHER，
+                // 越过头部渐暗到透明。所以「谅」会呈现左亮右暗，而不是半截截断。
+                val head = SpreadLight.headAt(reveal)
+                val tail = SpreadLight.tailAt(reveal)
+                val lit = Color.White
+                val clear = Color.White.copy(alpha = 0f)
+                drawText(
+                    textLayoutResult = layout,
+                    topLeft = at,
+                    brush = Brush.horizontalGradient(
+                        0f to lit,
+                        tail.coerceIn(0f, 1f) to lit,
+                        head.coerceIn(0f, 1f) to clear,
+                        startX = cell.left,
+                        endX = cell.right
+                    )
+                )
             } else {
                 // 跨折行（裁剪矩形无法定义）：整字画，按 reveal 从透明渐到实白
                 drawText(
@@ -722,14 +711,13 @@ private fun SyncedLine(
         return
     }
 
-    val pos = positionMs.value
-    val progress = timeline.lineProgress(lineIndex, pos)
-    val baseAlpha = 0.38f + 0.62f * progress
     Text(
         text = line.plainText,
         modifier = modifier
             .fillMaxWidth(0.92f)
             .graphicsLayer {
+                val progress = timeline.lineProgress(lineIndex, positionMs.value)
+                val baseAlpha = 0.38f + 0.62f * progress
                 this.alpha = (0.6f + 0.4f * focus) * (0.6f + 0.4f * baseAlpha)
                 // 真机 Beta9「花开不谢」（与 KaraokeLine 同一规则）：
                 //   唱过的部分保持放大，**本句还在播就不缩**；

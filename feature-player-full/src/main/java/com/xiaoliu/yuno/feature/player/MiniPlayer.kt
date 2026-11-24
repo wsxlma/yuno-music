@@ -28,6 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -37,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.xiaoliu.yuno.core.model.PlaybackClock
 import com.xiaoliu.yuno.core.ui.component.rememberLiquidGlassStyle
 import com.xiaoliu.yuno.core.ui.theme.YunoTextSecondary
 import dev.chrisbanes.haze.ExperimentalHazeApi
@@ -59,7 +63,9 @@ fun MiniPlayer(
     hazeState: HazeState,
     modifier: Modifier = Modifier,
     onDragUpdate: ((totalPx: Float) -> Unit)? = null,
-    onDragEnd: ((velocityPxPerSec: Float) -> Unit)? = null
+    onDragEnd: ((velocityPxPerSec: Float) -> Unit)? = null,
+    /** 一镜到底的起点：迷你胶囊在根布局里的真实矩形。 */
+    onBoundsChange: ((Rect) -> Unit)? = null
 ) {
     val track by vm.trackFlow.collectAsStateWithLifecycle(initialValue = null)
     val t = track ?: return
@@ -73,6 +79,7 @@ fun MiniPlayer(
             .fillMaxWidth()
             .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 6.dp)
             .height(64.dp)
+            .onGloballyPositioned { onBoundsChange?.invoke(it.boundsInRoot()) }
             .hazeGlass(
                 input = HazeInput.Backdrop(hazeState),
                 style = barStyle
@@ -195,17 +202,18 @@ private fun MiniControlButtons(vm: PlayerViewModel) {
     }
 }
 
-/** 2dp 微缩进度线：50ms 一条的窄流只喂给这条线，迷你播放器其余部分不重组 */
+/** 2dp 微缩进度线：位置只在 Canvas 绘制阶段读取。 */
 @Composable
 private fun MiniProgressLine(
     vm: PlayerViewModel,
     modifier: Modifier = Modifier
 ) {
-    val position by vm.positionMsFlow.collectAsStateWithLifecycle(initialValue = 0L)
+    val clockState = vm.clockFlow.collectAsStateWithLifecycle(initialValue = PlaybackClock())
+    val position = rememberFramePosition(clockState)
     val duration by vm.durationMsFlow.collectAsStateWithLifecycle(initialValue = 0L)
-    val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
 
     Canvas(modifier = modifier.height(7.dp)) {
+        val fraction = if (duration > 0) (position.value.toFloat() / duration).coerceIn(0f, 1f) else 0f
         val h = 2.dp.toPx()
         val y = size.height - h
         val radius = CornerRadius(h / 2f)

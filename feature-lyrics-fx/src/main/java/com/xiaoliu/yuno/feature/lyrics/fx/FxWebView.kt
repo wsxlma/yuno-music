@@ -14,6 +14,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -22,6 +23,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.xiaoliu.yuno.core.model.AudioBands
 import com.xiaoliu.yuno.core.model.LyricLine
 import com.xiaoliu.yuno.core.model.LyricsTimeline
+import com.xiaoliu.yuno.core.model.PlaybackClock
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,14 +37,15 @@ import kotlinx.coroutines.flow.collectLatest
  * Kotlin 侧通过 evaluateJavascript 单向喂数据：
  *   · 首次 config → [FxWebViewBridge.sendConfig]，在 onPageFinished 时发一次；
  *     切歌/切模式时由 [LaunchedEffect] 补发一次（JS 侧 Folia state merge 幂等，重复调用不闪）。
- *   · 播放进度  → [FxWebViewBridge.sendProgress]（高频，50ms 节流 + pending flag 防积压）
+ *   · 播放时钟  → [FxWebViewBridge.sendClock]（只在锚点变化时发）
+ *   · 音频频段  → [FxWebViewBridge.sendBands]（60ms 节流）
  *
  * 开屏抽搐修复：删掉了原来 200ms×50 的轮询重发（`repeat(50)` 每 200ms 发一次 config，
  * 每次发都会让 Folia 的 softFocus style transition 重触发一次 → 反复闪屏）。
  * 现在只在 onPageFinished 和 key 变化时各发一次，不再轮询。
  *
  * @param timeline     歌词时间轴（null = 无歌词）
- * @param positionFlow 播放进度流（ms）
+ * @param clockFlow 播放时钟流（锚点 + 速率）；WebView 帧内自己推算位置
  * @param mode         Folia visualizer 模式（"classic" / "cadenza" / …）
  * @param songTitle    歌名
  * @param songArtist   歌手
@@ -55,7 +58,7 @@ import kotlinx.coroutines.flow.collectLatest
 @Composable
 fun FxWebView(
     timeline: LyricsTimeline?,
-    positionFlow: Flow<Long>,
+    clockFlow: Flow<PlaybackClock>,
     mode: String,
     songTitle: String,
     songArtist: String,
@@ -98,26 +101,22 @@ fun FxWebView(
     }
     bridge.bindWebView(webView)
 
-    // ── 进度 Job ──
-    DisposableEffect(webView, isPlaying) {
+    // ── 时钟 Job：只同步锚点，帧内位置由 WebView 自己推算 ──
+    DisposableEffect(webView, clockFlow) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        val paused = !isPlaying
-        val job = scope.launch {
-            positionFlow.collectLatest { posMs ->
-                val b = bandsState.value
-                bridge.sendProgress(
-                    currentTimeSec = posMs / 1000.0,
-                    paused = paused,
-                    bass = b.bass.toDouble(),
-                    lowMid = b.lowMid.toDouble(),
-                    mid = b.mid.toDouble(),
-                    vocal = b.vocal.toDouble(),
-                    treble = b.treble.toDouble(),
-                )
+        val clockJob = scope.launch {
+            clockFlow.collectLatest { clock ->
+                bridge.sendClock(clock)
+            }
+        }
+        val bandsJob = scope.launch {
+            snapshotFlow { bandsState.value }.collect { bands ->
+                bridge.sendBands(bands)
             }
         }
         onDispose {
-            job.cancel()
+            clockJob.cancel()
+            bandsJob.cancel()
             scope.cancel()
         }
     }
@@ -159,6 +158,7 @@ class ConfigSnapshot {
     @Volatile var coverUrl: String = ""
     @Volatile var bgScrim: Float = 0.8f
     @Volatile var bgInvert: Boolean = false
+    @Volatile var anchorTimeSec: Double = 0.0
 }
 
 // ============================================================================
@@ -212,9 +212,9 @@ class FxWebViewBridge(private val snap: ConfigSnapshot) {
 
     @Volatile private var webView: WebView? = null
     private val mainHandler = Handler(Looper.getMainLooper())
-    @Volatile private var lastProgressMs = 0L
-    @Volatile private var progressPending = false
-    private val progressIntervalMs = 50L
+    @Volatile private var lastBandsMs = 0L
+    @Volatile private var bandsPending = false
+    private val bandsIntervalMs = 60L
     fun bindWebView(wv: WebView) {
         webView = wv
     }
@@ -241,31 +241,43 @@ class FxWebViewBridge(private val snap: ConfigSnapshot) {
     }
 
     /**
-     * 发送播放进度（50ms 节流 + pending flag 防积压）。
-     *
-     * @param bass/lowMid/mid/vocal/treble 可选 5 频段能量 0..1，
-     *   不传时 Folia 侧按 0 处理（cadenza/fume 仍有基础动画，不靠音频驱动的部分正常显示）
+     * 同步一次播放时钟。WebView 以 performance.now() 为基准按帧推算位置，
+     * 不再等 Kotlin 每次采样才前进。
      */
-    fun sendProgress(
-        currentTimeSec: Double,
-        paused: Boolean,
-        bass: Double = 0.0,
-        lowMid: Double = 0.0,
-        mid: Double = 0.0,
-        vocal: Double = 0.0,
-        treble: Double = 0.0,
-    ) {
-        val now = System.currentTimeMillis()
-        if (now - lastProgressMs < progressIntervalMs) return
-        if (progressPending) return
-        lastProgressMs = now
-        progressPending = true
+    fun sendClock(clock: PlaybackClock) {
+        val currentMs = clock.positionAt(android.os.SystemClock.elapsedRealtime())
+        snap.anchorTimeSec = currentMs / 1000.0
+        snap.isPlaying = clock.playing
         val wv = webView ?: return
+        val anchorSec = currentMs / 1000.0
+        // WebView 的 performance.now() 与 Kotlin 的 elapsedRealtime 基准不同，
+        // 用墙钟作为两边共同的时间原点。
+        val anchorNowMs = System.currentTimeMillis().toDouble()
+        val rate = clock.speed.toDouble()
+        val playing = clock.playing
         mainHandler.post {
-            progressPending = false
             runCatching {
                 wv.evaluateJavascript(
-                    "if(window.YunoFeed)YunoFeed.onProgress($currentTimeSec,$paused,$bass,$lowMid,$mid,$vocal,$treble);",
+                    "if(window.YunoFeed)YunoFeed.onClock($anchorSec,$anchorNowMs,$rate,$playing);",
+                    null
+                )
+            }
+        }
+    }
+
+    /** 音频频段单独按 60ms 节流发送，和位置解耦。 */
+    fun sendBands(bands: AudioBands) {
+        val now = System.currentTimeMillis()
+        if (now - lastBandsMs < bandsIntervalMs) return
+        if (bandsPending) return
+        lastBandsMs = now
+        bandsPending = true
+        val wv = webView ?: return
+        mainHandler.post {
+            bandsPending = false
+            runCatching {
+                wv.evaluateJavascript(
+                    "if(window.YunoFeed)YunoFeed.onBands(${bands.bass},${bands.lowMid},${bands.mid},${bands.vocal},${bands.treble});",
                     null
                 )
             }
@@ -274,7 +286,7 @@ class FxWebViewBridge(private val snap: ConfigSnapshot) {
 
     /** 销毁：清掉 pending 状态 */
     fun destroy() {
-        progressPending = false
+        bandsPending = false
     }
 
     // ── JSON 构造（读 snap 里最新值）──
@@ -294,7 +306,7 @@ class FxWebViewBridge(private val snap: ConfigSnapshot) {
         // backgroundColor = transparent（Compose 层控制底色）
         val themeJson = """{"name":"yuno","backgroundColor":"transparent","primaryColor":"#FFFFFF","accentColor":"${snap.accentHex}","secondaryColor":"#FFFFFF","fontStyle":"sans","animationIntensity":"normal"}"""
 
-        return """{"lines":$linesJson,"mode":"${jsEsc(snap.mode)}","songTitle":$titleJson,"songArtist":$artistJson,"songId":"${jsEsc(snap.songId)}","coverUrl":$coverJson,"durationSec":${snap.durationMs / 1000.0},"currentTimeSec":0.0,"paused":${!snap.isPlaying},"theme":$themeJson,"bgScrim":${snap.bgScrim},"bgInvert":${snap.bgInvert}}"""
+        return """{"lines":$linesJson,"mode":"${jsEsc(snap.mode)}","songTitle":$titleJson,"songArtist":$artistJson,"songId":"${jsEsc(snap.songId)}","coverUrl":$coverJson,"durationSec":${snap.durationMs / 1000.0},"currentTimeSec":${snap.anchorTimeSec},"paused":${!snap.isPlaying},"theme":$themeJson,"bgScrim":${snap.bgScrim},"bgInvert":${snap.bgInvert}}"""
     }
 
     private fun jsEsc(s: String): String = s

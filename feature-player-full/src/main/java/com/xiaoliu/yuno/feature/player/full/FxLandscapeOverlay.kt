@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.xiaoliu.yuno.core.model.LyricsTimeline
+import com.xiaoliu.yuno.core.model.PlaybackClock
 import com.xiaoliu.yuno.core.model.Track
 import com.xiaoliu.yuno.core.playback.AudioBandsHub
 import com.xiaoliu.yuno.core.ui.component.FlowingPaletteBackground
@@ -185,7 +186,7 @@ fun FxLandscapeOverlay(
         // ——— Folia 原版 React 特效（WebView 加载 Folia 源码构建产物）———
         FxWebView(
             timeline = timeline,
-            positionFlow = vm.positionMsFlow,
+            clockFlow = vm.clockFlow,
             mode = mode,
             songTitle = track?.title.orEmpty(),
             songArtist = track?.artist.orEmpty(),
@@ -388,17 +389,18 @@ private fun FxMiniCapsule(
     }
 }
 
-/** 2dp 微缩进度线：只订阅 50ms 进度流，胶囊其余部分不重组 */
+/** 2dp 微缩进度线：位置只在 Canvas 绘制阶段读取。 */
 @Composable
 private fun FxMiniProgressLine(
     vm: PlayerViewModel,
     modifier: Modifier = Modifier
 ) {
-    val position by vm.positionMsFlow.collectAsStateWithLifecycle(initialValue = 0L)
+    val clockState = vm.clockFlow.collectAsStateWithLifecycle(initialValue = PlaybackClock())
+    val position = rememberFramePosition(clockState)
     val duration by vm.durationMsFlow.collectAsStateWithLifecycle(initialValue = 0L)
-    val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
 
     Canvas(modifier = modifier.height(7.dp)) {
+        val fraction = if (duration > 0) (position.value.toFloat() / duration).coerceIn(0f, 1f) else 0f
         val h = 2.dp.toPx()
         val y = size.height - h
         val radius = CornerRadius(h / 2f)

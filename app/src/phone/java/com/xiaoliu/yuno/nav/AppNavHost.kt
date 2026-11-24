@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,10 +27,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -105,8 +109,13 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
     // 底栏随进度下沉 + 淡出（sheetCover）。跟手/甩开手感（1.0.24 钦定）保留。
     val sheetProgress = remember { Animatable(1f) }
     var sheetVisible by remember { mutableStateOf(false) }
+    // 一镜到底：迷你胶囊的真实矩形就是播放页的出生点。
+    var miniBounds by remember { mutableStateOf<Rect?>(null) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
+    val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
     val sheetTravelPx = with(density) { 260.dp.toPx() }
 
     fun openPlayer() {
@@ -170,6 +179,7 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                     miniPlayerHidden = onDetailScreen,
                     onMiniDrag = onMiniDrag,
                     onMiniDragEnd = onMiniDragEnd,
+                    onMiniBounds = { miniBounds = it },
                     // 只在播放页存在期间推底栏；关掉后归零，不能把底栏永久顶下去
                     sheetCover = if (sheetVisible) 1f - sheetProgress.value else 0f
                 )
@@ -213,6 +223,7 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                 hazeState = rootHazeState,
                 onDragUpdate = onMiniDrag,
                 onDragEnd = onMiniDragEnd,
+                onBoundsChange = { miniBounds = it },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -226,23 +237,24 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
         // 所以收起态只往下挪到迷你条那一带（SHEET_TRAVEL），剩下的靠缩放/渐隐收干净。
         if (sheetVisible) {
             val p = sheetProgress.value
-            // 位移：收起时整块落在底部控制区附近
-            val travel = with(density) {
-                val bottomBarArea = 84.dp.toPx() // 胶囊 Tab 一带
-                sheetTravelPx + bottomBarArea
-            }
+            val start = miniBounds
+            val startWidth = start?.width ?: (screenWidthPx * 0.9f)
+            val startHeight = start?.height ?: with(density) { 64.dp.toPx() }
+            val startLeft = start?.left ?: (screenWidthPx - startWidth) / 2f
+            val startTop = start?.top ?: (screenHeightPx - startHeight - with(density) { 96.dp.toPx() })
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationY = p * travel
-                        // 从 0.86 放大到 1.0：像一张卡片从迷你条里长开
-                        val s = 1f - 0.14f * p
-                        scaleX = s
-                        scaleY = s
-                        transformOrigin = TransformOrigin(0.5f, 1f)
-                        alpha = (1f - p * 0.55f).coerceIn(0f, 1f)
+                        // p: 1 = 完全嵌回迷你胶囊，0 = 全屏。整个过程是同一个连续变换，
+                        // 没有淡入淡出换页，所以是一镜到底。
+                        translationX = p * startLeft
+                        translationY = p * startTop
+                        scaleX = 1f + (startWidth / screenWidthPx - 1f) * p
+                        scaleY = 1f + (startHeight / screenHeightPx - 1f) * p
+                        transformOrigin = TransformOrigin(0f, 0f)
                     }
+                    .clip(RoundedCornerShape((26f * p).dp))
             ) {
                 FullPlayerScreen(
                     vm = playerVm,
@@ -273,6 +285,7 @@ private fun MainShell(
     miniPlayerHidden: Boolean = false,
     onMiniDrag: (Float) -> Unit = {},
     onMiniDragEnd: (Float) -> Unit = {},
+    onMiniBounds: ((Rect) -> Unit)? = null,
     sheetCover: Float = 0f
 ) {
     val hazeState = rememberHazeState()
@@ -305,7 +318,8 @@ private fun MainShell(
                         onExpand = onOpenPlayer,
                         hazeState = hazeState,
                         onDragUpdate = onMiniDrag,
-                        onDragEnd = onMiniDragEnd
+                        onDragEnd = onMiniDragEnd,
+                        onBoundsChange = onMiniBounds
                     )
                 }
                 LiquidGlassBottomBar(

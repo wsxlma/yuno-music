@@ -2,6 +2,7 @@ package com.xiaoliu.yuno.core.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -16,6 +17,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.xiaoliu.yuno.core.model.PlaybackClock
 import com.xiaoliu.yuno.core.model.PlaybackState
 import com.xiaoliu.yuno.core.network.Http
 import kotlinx.coroutines.CoroutineScope
@@ -137,6 +139,8 @@ class PlaybackService : MediaSessionService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) = pushFullState()
 
+        override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) = pushFullState()
+
         override fun onPlaybackStateChanged(playbackState: Int) = pushFullState()
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = pushFullState()
@@ -175,14 +179,23 @@ class PlaybackService : MediaSessionService() {
                 shuffleEnabled = player.shuffleModeEnabled,
                 repeatMode = player.repeatMode.toYunoRepeat(),
                 queue = queue,
-                queueIndex = player.currentMediaItemIndex
+                queueIndex = player.currentMediaItemIndex,
+                clock = clockNow()
             )
         }.getOrNull() ?: return
 
         PlaybackStateHub.update { snapshot }
     }
 
-    /** 进度采样：播放中每 50ms 一次（需求钦定节奏） */
+    private fun clockNow() = PlaybackClock(
+        anchorPositionMs = player.currentPosition.coerceAtLeast(0L),
+        anchorElapsedMs = SystemClock.elapsedRealtime(),
+        speed = player.playbackParameters.speed,
+        playing = player.isPlaying,
+        durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L,
+    )
+
+    /** 进度采样只负责校准时钟；高频画面由 PlaybackClock 按帧推算。 */
     private fun startTicker() {
         ticker?.cancel()
         ticker = scope.launch {
@@ -193,7 +206,8 @@ class PlaybackService : MediaSessionService() {
                     PlaybackStateHub.update { prev ->
                         prev.copy(
                             positionMs = pos.coerceAtLeast(0L),
-                            durationMs = duration ?: prev.durationMs
+                            durationMs = duration ?: prev.durationMs,
+                            clock = clockNow()
                         )
                     }
                     delay(TICK_INTERVAL_MS)
@@ -231,7 +245,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
-        private const val TICK_INTERVAL_MS = 50L
+        private const val TICK_INTERVAL_MS = 200L
         private const val IDLE_CHECK_MS = 250L
 
         /** 伪装成 macOS Chrome 上的 Apple Music 网页播放器 */

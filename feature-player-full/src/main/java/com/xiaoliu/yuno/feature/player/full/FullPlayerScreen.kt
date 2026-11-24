@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.xiaoliu.yuno.core.model.LyricsTimeline
+import com.xiaoliu.yuno.core.model.PlaybackClock
 import com.xiaoliu.yuno.core.network.FxPref
 import com.xiaoliu.yuno.core.model.RepeatMode
 import com.xiaoliu.yuno.core.model.Track
@@ -212,8 +213,9 @@ fun FullPlayerScreen(
     val palette = rememberArtworkPalette(track?.artworkUrl)
     val timeline = remember(lyrics) { lyrics?.let { LyricsTimeline(it.lines) } }
 
-    // 进度以 State<Long> 下传 —— LyricsView 内部"谁读谁重组"，只有当前行吃这口高频流
-    val positionState: State<Long> = vm.positionMsFlow.collectAsStateWithLifecycle(initialValue = 0L)
+    // 顶层不读位置；逐帧位置只在歌词/进度条的绘制回调里订阅。
+    val clockState = vm.clockFlow.collectAsStateWithLifecycle(initialValue = PlaybackClock())
+    val positionState = rememberFramePosition(clockState)
 
     val hazeState = rememberHazeState()
 
@@ -711,13 +713,12 @@ private fun ProgressCapsule(
     hazeState: HazeState,
     modifier: Modifier = Modifier
 ) {
-    val position by vm.positionMsFlow.collectAsStateWithLifecycle(initialValue = 0L)
+    val clockState = vm.clockFlow.collectAsStateWithLifecycle(initialValue = PlaybackClock())
+    val position = rememberFramePosition(clockState)
     val duration by vm.durationMsFlow.collectAsStateWithLifecycle(initialValue = 0L)
     val isPlaying by vm.isPlayingFlow.collectAsStateWithLifecycle(initialValue = false)
 
     var dragFraction by remember { mutableStateOf<Float?>(null) }
-    val fraction = dragFraction
-        ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
 
     val capsule = RoundedCornerShape(26.dp)
     val style = rememberLiquidGlassStyle(shape = capsule)
@@ -779,6 +780,8 @@ private fun ProgressCapsule(
                 .height(26.dp)
                 .padding(horizontal = 20.dp)
         ) {
+            val fraction = dragFraction
+                ?: if (duration > 0) (position.value.toFloat() / duration).coerceIn(0f, 1f) else 0f
             val cy = size.height / 2f
             val playing = isPlaying && dragFraction == null
             val amplitude = 2.4.dp.toPx() * waveScale
