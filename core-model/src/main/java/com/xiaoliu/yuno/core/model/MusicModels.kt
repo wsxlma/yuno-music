@@ -44,9 +44,33 @@ data class Playlist(
     val trackCount: Int = 0
 )
 
+/** 每日推荐 / 私人雷达 / 最近七天最常听三种混合集。 */
+enum class HomeMixKind { DAILY, RADAR, WEEKLY }
+
+data class HomeMix(
+    val kind: HomeMixKind,
+    val title: String,
+    val subtitle: String,
+    val artworkUrl: String,
+    val tracks: List<Track>
+)
+
 /** 主页分区：最近播放 / 为你推荐专辑 / 推荐歌单（对应 Apple Music「主页」的货架） */
 sealed interface HomeSection {
     val title: String
+
+    /** 两张大卡：每日推荐 + 私人雷达。 */
+    data class Highlights(
+        override val title: String,
+        val daily: HomeMix?,
+        val radar: HomeMix?
+    ) : HomeSection
+
+    /** 最近七天最常听。 */
+    data class Weekly(
+        override val title: String,
+        val mix: HomeMix
+    ) : HomeSection
 
     data class RecentPlays(
         override val title: String,

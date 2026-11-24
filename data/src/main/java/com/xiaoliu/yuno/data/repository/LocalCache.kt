@@ -4,6 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import com.xiaoliu.yuno.core.model.Album
 import com.xiaoliu.yuno.core.model.AlbumDetail
+import com.xiaoliu.yuno.core.model.HomeMix
+import com.xiaoliu.yuno.core.model.HomeMixKind
 import com.xiaoliu.yuno.core.model.HomeSection
 import com.xiaoliu.yuno.core.model.Playlist
 import com.xiaoliu.yuno.core.model.PlaylistDetail
@@ -39,6 +41,8 @@ object HomeCache {
     private const val T_RECENT = "recent"
     private const val T_ALBUMS = "albums"
     private const val T_PLAYLISTS = "playlists"
+    private const val T_HIGHLIGHTS = "highlights"
+    private const val T_WEEKLY = "weekly"
 
     fun serialize(sections: List<HomeSection>): String {
         val arr = JSONArray()
@@ -59,6 +63,15 @@ object HomeCache {
                     o.put("playlists", JSONArray().apply {
                         s.playlists.forEach { put(playlistToJson(it)) }
                     })
+                }
+                is HomeSection.Highlights -> {
+                    o.put(KEY_TYPE, T_HIGHLIGHTS)
+                    s.daily?.let { o.put("daily", mixToJson(it)) }
+                    s.radar?.let { o.put("radar", mixToJson(it)) }
+                }
+                is HomeSection.Weekly -> {
+                    o.put(KEY_TYPE, T_WEEKLY)
+                    o.put("mix", mixToJson(s.mix))
                 }
             }
             arr.put(o)
@@ -85,6 +98,14 @@ object HomeCache {
                         val playlists = jsonArray(o, "playlists") { playlistFromJson(it) }
                         if (playlists.isNotEmpty()) add(HomeSection.PlaylistsShelf(title, playlists))
                     }
+                    T_HIGHLIGHTS -> {
+                        val daily = o.optJSONObject("daily")?.let(::mixFromJson)
+                        val radar = o.optJSONObject("radar")?.let(::mixFromJson)
+                        if (daily != null || radar != null) add(HomeSection.Highlights(title, daily, radar))
+                    }
+                    T_WEEKLY -> {
+                        o.optJSONObject("mix")?.let(::mixFromJson)?.let { add(HomeSection.Weekly(title, it)) }
+                    }
                 }
             }
         }
@@ -94,6 +115,22 @@ object HomeCache {
         o.optJSONArray(key)?.let { a ->
             buildList { for (i in 0 until a.length()) a.optJSONObject(i)?.let { add(map(it)) } }
         } ?: emptyList()
+
+    private fun mixToJson(mix: HomeMix): JSONObject = JSONObject().apply {
+        put("kind", mix.kind.name)
+        put("title", mix.title)
+        put("subtitle", mix.subtitle)
+        put("artwork", mix.artworkUrl)
+        put("tracks", JSONArray().apply { mix.tracks.forEach { put(trackToJson(it)) } })
+    }
+
+    private fun mixFromJson(o: JSONObject): HomeMix = HomeMix(
+        kind = runCatching { HomeMixKind.valueOf(o.optString("kind")) }.getOrDefault(HomeMixKind.DAILY),
+        title = o.optString("title"),
+        subtitle = o.optString("subtitle"),
+        artworkUrl = o.optString("artwork"),
+        tracks = o.optJSONArray("tracks")?.toObjects()?.map(::trackFromJson).orEmpty()
+    )
 }
 
 /** 资料库数据 ↔ JSON（歌曲/专辑/歌单/最近添加四组） */

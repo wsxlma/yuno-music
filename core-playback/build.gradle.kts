@@ -36,3 +36,8 @@ kotlin {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
+
+// 3.0.1-r：纯计算部分的 JVM 单测
+dependencies {
+    testImplementation(libs.junit)
+}

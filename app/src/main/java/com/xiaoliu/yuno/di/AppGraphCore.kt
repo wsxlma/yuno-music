@@ -58,10 +58,11 @@ open class AppGraphCore(protected val app: Application) {
         cacheDir = File(app.cacheDir, "lyrics")
     )
     val streamResolver = AppleStreamResolver(applePlaybackApi, appleMusicApi)
+    val playHistoryStore = com.xiaoliu.yuno.core.playback.PlayHistoryStore(app)
 
     // ---------------- 播放层 ----------------
 
-    val playbackController = PlaybackController(app, streamResolver)
+    val playbackController = PlaybackController(app, streamResolver, playHistoryStore)
 
     // ---------------- 启动 ----------------
 

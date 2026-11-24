@@ -2,6 +2,11 @@ package com.xiaoliu.yuno.feature.player
 
 import androidx.activity.compose.BackHandler
 import com.xiaoliu.yuno.core.ui.formatDuration
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -148,7 +153,9 @@ import kotlin.math.sin
 fun FullPlayerScreen(
     vm: PlayerViewModel,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** 0 = 全屏，1 = 正在迷你胶囊的位置；共享封面由根层绘制。 */
+    heroProgress: Float = 0f
 ) {
     val track by vm.trackFlow.collectAsStateWithLifecycle(initialValue = null)
 
@@ -304,6 +311,15 @@ fun FullPlayerScreen(
     Box(
         modifier
             .fillMaxSize()
+            .graphicsLayer {
+                // 共享封面负责形变；页面本体在开合前 35% 内快速淡入，之后保持不透明，
+                // 避免半透明时透出后面的迷你条和墙。
+                alpha = ((1f - heroProgress) / 0.65f).coerceIn(0f, 1f)
+                val s = 1f - 0.02f * heroProgress
+                scaleX = s
+                scaleY = s
+                translationY = heroProgress * 24.dp.toPx()
+            }
             // 真机 Beta10：**核心是误触，不是方向**。
             //   用户反馈：左右滑唤出控制台不会误触，但换任何手势都可能
             //   被当成"点了后面的歌词"→ 直接跳走一大截。
@@ -426,6 +442,7 @@ fun FullPlayerScreen(
                     track = track,
                     vm = vm,
                     hazeState = hazeState,
+                    artworkVisible = heroProgress <= 0.02f,
                     onFavBounds = { favBtnRect = it },
                     onMoreBounds = { moreBtnRect = it },
                     onArtworkClick = { showLyrics = !showLyrics },
@@ -522,8 +539,12 @@ fun FullPlayerScreen(
             )
         }
 
-        // ——— 横屏全屏播放（最上层覆盖） ———
-        if (showFullscreen) {
+        // ——— 横屏全屏播放（最上层覆盖，缩放淡入不硬切） ———
+        AnimatedVisibility(
+            visible = showFullscreen,
+            enter = fadeIn(tween(260)) + scaleIn(tween(300), initialScale = 0.94f),
+            exit = fadeOut(tween(200)) + scaleOut(tween(220), targetScale = 0.96f)
+        ) {
             LandscapePlayerOverlay(
                 vm = vm,
                 onExit = { showFullscreen = false },
@@ -532,10 +553,14 @@ fun FullPlayerScreen(
         }
 
         // ——— 横屏全屏特效页（最上层覆盖；WebView 路线 B）———
-        fullscreenFxMode?.let { mode ->
+        AnimatedVisibility(
+            visible = fullscreenFxMode != null,
+            enter = fadeIn(tween(320)) + scaleIn(tween(380), initialScale = 0.92f),
+            exit = fadeOut(tween(220)) + scaleOut(tween(260), targetScale = 0.95f)
+        ) {
             FxLandscapeOverlay(
                 vm = vm,
-                mode = mode,
+                mode = fullscreenFxMode ?: FxPref.fullscreenMode,
                 onExit = { fullscreenFxMode = null },
                 modifier = Modifier.fillMaxSize()
             )
@@ -550,6 +575,7 @@ private fun PlayerTopBar(
     track: Track?,
     vm: PlayerViewModel,
     hazeState: HazeState,
+    artworkVisible: Boolean,
     onFavBounds: (Rect) -> Unit,
     onMoreBounds: (Rect) -> Unit,
     onArtworkClick: () -> Unit,
@@ -570,6 +596,7 @@ private fun PlayerTopBar(
             contentDescription = "切换封面模式",
             modifier = Modifier
                 .size(62.dp)
+                .graphicsLayer { alpha = if (artworkVisible) 1f else 0f }
                 .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onArtworkClick)
         )
