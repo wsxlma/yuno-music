@@ -1,7 +1,6 @@
 package com.xiaoliu.yuno.feature.detail
 
 import androidx.compose.foundation.background
-import com.xiaoliu.yuno.core.ui.formatDuration
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,284 +12,358 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import com.xiaoliu.yuno.core.model.Track
 import com.xiaoliu.yuno.core.ui.component.ArtworkImage
-import com.xiaoliu.yuno.core.ui.component.GlassIconButton
-import com.xiaoliu.yuno.core.ui.component.TrackRow
 import com.xiaoliu.yuno.core.ui.component.YunoLoadingCircle
 import com.xiaoliu.yuno.core.ui.component.rememberArtworkPalette
-import com.xiaoliu.yuno.core.ui.component.rememberLiquidGlassStyle
-import com.xiaoliu.yuno.core.ui.theme.YunoInk
 import com.xiaoliu.yuno.core.ui.theme.YunoTextSecondary
-import dev.chrisbanes.haze.ExperimentalHazeApi
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.glass.hazeGlass
-import dev.chrisbanes.haze.hazeSource
 
 // ============================================================================
-// 专辑详情 —— Material 3 质感：
-//   · 大封面头图 + 下方毛玻璃信息卡（需求钦定布局）
-//   · 背景用封面 dominant 色压暗打底，不用纯色 surface
+// 专辑详情 —— Cirro 式集合页：
+//   顶部封面铺满 → 模糊/渐变过渡 → 主题纯色下半页
+//   居中标题/艺人/年份 → 随机、白色播放胶囊、收藏 → 主题色歌曲行
 // ============================================================================
 
-@OptIn(ExperimentalHazeApi::class)
 @Composable
 fun AlbumDetailScreen(
     vm: AlbumDetailViewModel,
     onBack: () -> Unit,
-    hazeState: HazeState,
-    modifier: Modifier = Modifier
+    hazeState: dev.chrisbanes.haze.HazeState,
+    modifier: Modifier = Modifier,
+    onCoverBounds: ((Rect) -> Unit)? = null
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val detail = state.detail
     val palette = rememberArtworkPalette(detail?.album?.artworkUrl)
+    val theme = com.xiaoliu.yuno.core.ui.theme.ArtworkTheme.from(palette.dominant)
 
+    com.xiaoliu.yuno.core.ui.theme.ProvideArtworkTheme(palette.dominant) {
     Box(
         modifier
             .fillMaxSize()
-            .hazeSource(hazeState)
-    ) {
-        // 氛围底：封面主色 → 黑（比歌词页的渐变克制得多，没有光斑漂移）
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(palette.dominant.copy(alpha = 0.38f), YunoInk)
-                    )
+            .background(
+                Brush.verticalGradient(
+                    0f to theme.backgroundTop,
+                    0.42f to theme.background,
+                    1f to theme.background
                 )
-        )
-
+            )
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            // 底部留出迷你播放器的高度（64dp 胶囊 + 间距 + 导航栏），
-            // 否则最后一首歌会被控制器永久挡住、点不到
-            contentPadding = PaddingValues(bottom = 140.dp)
+            contentPadding = PaddingValues(bottom = 168.dp)
         ) {
-            item(key = "back") { BackRow(onBack, hazeState) }
-
-            item(key = "head") {
-                HeadSection(
+            item(key = "hero") {
+                CollectionHero(
                     artworkUrl = detail?.album?.artworkUrl.orEmpty(),
-                    title = detail?.album?.title.orEmpty(),
-                    artist = detail?.album?.artist.orEmpty(),
-                    meta = buildMeta(state),
-                    hazeState = hazeState
+                    theme = theme.background,
+                    onBack = onBack,
+                    onCoverBounds = onCoverBounds
                 )
             }
 
-            item(key = "actions") { ActionRow(vm = vm, hazeState = hazeState) }
+            item(key = "head") {
+                CollectionHead(
+                    title = detail?.album?.title.orEmpty(),
+                    artist = detail?.album?.artist.orEmpty(),
+                    meta = buildMeta(state),
+                    theme = theme.background
+                )
+            }
+
+            item(key = "actions") {
+                CollectionActions(
+                    onShuffle = { vm.playAll(shuffle = true) },
+                    onPlay = { vm.playAll(shuffle = false) },
+                    onStar = { vm.addToLibrary() },
+                    starred = state.addedToLibrary,
+                    theme = theme.surface
+                )
+            }
+
+            val notes = detail?.album?.editorialNotes.orEmpty()
+                .replace(Regex("<[^>]+>"), "")
+                .trim()
+            if (notes.isNotEmpty()) {
+                item(key = "notes") { CollectionNotes(notes) }
+            }
 
             when {
-                state.loading -> item(key = "loading") { AlbumLoading() }
-                state.error != null -> item(key = "error") { HintText(state.error.orEmpty()) }
+                state.loading && detail == null -> item(key = "loading") { AlbumLoading() }
+                state.error != null && detail == null -> item(key = "error") { HintText(state.error.orEmpty()) }
                 detail != null -> itemsIndexed(
                     items = detail.tracks,
                     key = { _, t -> t.id }
                 ) { index, track ->
-                    TrackRow(
+                    CollectionTrackRow(
                         track = track,
-                        onClick = { vm.playTrack(track) },
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        leadingIndex = index + 1,
-                        leadingArtwork = false,
-                        trailingText = formatDuration(track.durationMs),
-                        onAddToQueue = { vm.addToQueue(it) },
-                        onPlayNext = { vm.playNext(it) }
+                        index = index + 1,
+                        theme = theme.background,
+                        onClick = { vm.playTrack(track) }
                     )
                 }
             }
         }
     }
+    }
 }
 
 @Composable
-private fun BackRow(onBack: () -> Unit, hazeState: HazeState) {
-    Row(
+private fun CollectionHero(
+    artworkUrl: String,
+    theme: Color,
+    onBack: () -> Unit,
+    onCoverBounds: ((Rect) -> Unit)?
+) {
+    Box(
         Modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = 14.dp, top = 12.dp)
+            .height(438.dp)
     ) {
-        GlassIconButton(
-            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onClick = onBack,
-            hazeState = hazeState
+        // 主封面：铺满整宽
+        AsyncImage(
+            model = artworkUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(390.dp)
+                .onGloballyPositioned { onCoverBounds?.invoke(it.boundsInRoot()) }
+        )
+        // 模糊副本只负责把封面底边"化开"到主题色，避免硬切线
+        AsyncImage(
+            model = artworkUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(190.dp)
+                .align(Alignment.BottomCenter)
+                .blur(28.dp)
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.62f to theme.copy(alpha = 0.08f),
+                        0.82f to theme.copy(alpha = 0.82f),
+                        1f to theme
+                    )
+                )
+        )
+        Row(
+            Modifier
+                .statusBarsPadding()
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            GlassCircle(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = Color.White)
+            }
+            Spacer(Modifier.size(48.dp))
+        }
+    }
+}
+
+@Composable
+private fun CollectionHead(title: String, artist: String, meta: String, theme: Color) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 28.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = title,
+            color = Color.White,
+            fontSize = 27.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = artist,
+            color = Color.White.copy(alpha = 0.86f),
+            fontSize = 18.sp,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = meta,
+            color = Color.White.copy(alpha = 0.55f),
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center
         )
     }
 }
 
-@OptIn(ExperimentalHazeApi::class)
 @Composable
-private fun HeadSection(
-    artworkUrl: String,
-    title: String,
-    artist: String,
-    meta: String,
-    hazeState: HazeState
+private fun CollectionActions(
+    onShuffle: () -> Unit,
+    onPlay: () -> Unit,
+    onStar: () -> Unit,
+    starred: Boolean,
+    theme: Color
 ) {
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 44.dp, vertical = 26.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        ArtworkImage(
-            url = artworkUrl,
-            modifier = Modifier
-                .size(204.dp)
-                .shadow(
-                    elevation = 26.dp,
-                    shape = RoundedCornerShape(26.dp),
-                    clip = false,
-                    ambientColor = Color.Black.copy(alpha = 0.5f),
-                    spotColor = Color.Black.copy(alpha = 0.6f)
-                ),
-            shape = RoundedCornerShape(26.dp)
-        )
-        // 间距拉开（真机反馈：封面与描述太紧凑）
-        Spacer(Modifier.height(30.dp))
-
-        // 液态玻璃信息卡（换真玻璃，告别"塑料玻璃"）
-        val cardShape = RoundedCornerShape(26.dp)
-        val cardStyle = rememberLiquidGlassStyle(shape = cardShape)
-        Column(
+        Box(
             Modifier
-                .fillMaxWidth()
-                .hazeGlass(
-                    input = HazeInput.Backdrop(hazeState),
-                    style = cardStyle
-                )
-                .padding(horizontal = 18.dp, vertical = 16.dp)
+                .size(56.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color.White.copy(alpha = 0.10f))
+                .clickable(onClick = onShuffle),
+            contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = MaterialTheme.typography.headlineSmall.fontSize,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = artist,
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = MaterialTheme.typography.bodyLarge.fontSize,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = meta,
-                color = Color.White.copy(alpha = 0.45f),
-                fontSize = MaterialTheme.typography.bodySmall.fontSize,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
+            Icon(Icons.Rounded.Shuffle, "随机播放", tint = Color.White, modifier = Modifier.size(24.dp))
+        }
+        Box(
+            Modifier
+                .width(154.dp)
+                .height(62.dp)
+                .clip(CircleShape)
+                .background(Color.White)
+                .clickable(onClick = onPlay),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.PlayArrow, "播放", tint = Color.Black, modifier = Modifier.size(36.dp))
+        }
+        Box(
+            Modifier
+                .size(56.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(if (starred) Color.White.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.10f))
+                .clickable(onClick = onStar),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Rounded.StarBorder,
+                "收藏",
+                tint = if (starred) Color(0xFFFFD76A) else Color.White,
+                modifier = Modifier.size(26.dp)
             )
         }
     }
 }
 
 @Composable
-private fun ActionRow(vm: AlbumDetailViewModel, hazeState: HazeState) {
+private fun CollectionNotes(notes: String) {
+    Text(
+        text = notes,
+        color = Color.White.copy(alpha = 0.78f),
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp)
+    )
+    Text(
+        text = "更多",
+        color = Color.White.copy(alpha = 0.56f),
+        fontSize = 14.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        textAlign = TextAlign.End
+    )
+}
+
+@Composable
+private fun CollectionTrackRow(track: Track, index: Int, theme: Color, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(theme.lighten(0.16f).copy(alpha = 0.62f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        PillAction(
-            text = "播放全部",
-            icon = Icons.Rounded.PlayArrow,
-            onClick = { vm.playAll(shuffle = false) },
-            hazeState = hazeState,
+        Text(
+            text = index.toString(),
+            color = Color.White.copy(alpha = 0.58f),
+            fontSize = 16.sp,
+            modifier = Modifier.width(26.dp)
+        )
+        Text(
+            text = track.title,
+            color = Color.White,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        PillAction(
-            text = "随机播放",
-            icon = Icons.Rounded.Shuffle,
-            onClick = { vm.playAll(shuffle = true) },
-            hazeState = hazeState,
-            modifier = Modifier.weight(1f)
-        )
-        GlassIconButton(
-            icon = Icons.Rounded.Add,
-            onClick = { vm.addToLibrary() },
-            size = 46.dp,
-            hazeState = hazeState
-        )
+        Text(text = "⋮", color = Color.White.copy(alpha = 0.6f), fontSize = 20.sp)
     }
 }
 
-/** 胶囊按钮 —— 真·液态玻璃版（真机反馈：塑料玻璃换掉） */
-@OptIn(ExperimentalHazeApi::class)
 @Composable
-private fun PillAction(
-    text: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    hazeState: HazeState,
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(999.dp)
-    val style = rememberLiquidGlassStyle(shape = shape)
-    Row(
-        modifier = modifier
-            .height(46.dp)
-            .hazeGlass(
-                input = HazeInput.Backdrop(hazeState),
-                style = style
-            )
-            .clip(shape)
+private fun GlassCircle(onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.24f))
             .clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(Modifier.width(7.dp))
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = MaterialTheme.typography.labelLarge.fontSize,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
+        contentAlignment = Alignment.Center
+    ) { content() }
 }
+
+private fun Color.darken(factor: Float): Color =
+    Color(red * factor, green * factor, blue * factor, alpha)
+
+private fun Color.lighten(amount: Float): Color =
+    Color(
+        (red + (1f - red) * amount).coerceIn(0f, 1f),
+        (green + (1f - green) * amount).coerceIn(0f, 1f),
+        (blue + (1f - blue) * amount).coerceIn(0f, 1f),
+        alpha
+    )
 
 private fun buildMeta(state: AlbumDetailUiState): String {
     val album = state.detail?.album ?: return ""
@@ -312,11 +385,7 @@ private fun AlbumLoading() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         YunoLoadingCircle()
-        Text(
-            text = "正在加载…",
-            color = YunoTextSecondary,
-            style = MaterialTheme.typography.bodySmall
-        )
+        Text("正在加载…", color = YunoTextSecondary, fontSize = 13.sp)
     }
 }
 
@@ -328,11 +397,6 @@ private fun HintText(text: String) {
             .padding(vertical = 32.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = text,
-            color = YunoTextSecondary,
-            style = MaterialTheme.typography.bodyMedium
-        )
+        Text(text = text, color = YunoTextSecondary, fontSize = 14.sp)
     }
 }
-

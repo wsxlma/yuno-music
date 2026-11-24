@@ -65,7 +65,9 @@ fun MiniPlayer(
     onDragUpdate: ((totalPx: Float) -> Unit)? = null,
     onDragEnd: ((velocityPxPerSec: Float) -> Unit)? = null,
     /** 一镜到底的起点：迷你胶囊在根布局里的真实矩形。 */
-    onBoundsChange: ((Rect) -> Unit)? = null
+    onBoundsChange: ((Rect) -> Unit)? = null,
+    /** 共享封面链的起点：胶囊内封面图在根布局里的真实矩形。 */
+    onCoverBoundsChange: ((Rect) -> Unit)? = null
 ) {
     val track by vm.trackFlow.collectAsStateWithLifecycle(initialValue = null)
     val t = track ?: return
@@ -130,6 +132,7 @@ fun MiniPlayer(
                 contentDescription = null,
                 modifier = Modifier
                     .size(40.dp)
+                    .onGloballyPositioned { onCoverBoundsChange?.invoke(it.boundsInRoot()) }
                     .clip(RoundedCornerShape(11.dp))
             )
             Spacer(Modifier.width(11.dp))

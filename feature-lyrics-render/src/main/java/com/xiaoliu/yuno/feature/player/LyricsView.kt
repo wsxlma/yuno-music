@@ -611,19 +611,17 @@ fun drawChar(
                 // 不再用多层矩形裁剪切出硬边。亮层是一段横向渐变：
                 // 头部左侧全亮，过渡带宽度 = 字宽 × SpreadLight.FEATHER，
                 // 越过头部渐暗到透明。所以「谅」会呈现左亮右暗，而不是半截截断。
-                val head = SpreadLight.headAt(reveal)
-                val tail = SpreadLight.tailAt(reveal)
-                val lit = Color.White
-                val clear = Color.White.copy(alpha = 0f)
+                // 坐标是字自己的局部坐标（drawText 已按 at 平移），越界交给 Clamp。
+                val (startX, endX) = SpreadLight.gradientSpan(reveal, cell.safeWidth)
                 drawText(
                     textLayoutResult = layout,
                     topLeft = at,
                     brush = Brush.horizontalGradient(
-                        0f to lit,
-                        tail.coerceIn(0f, 1f) to lit,
-                        head.coerceIn(0f, 1f) to clear,
-                        startX = cell.left,
-                        endX = cell.right
+                        0f to Color.White,
+                        1f to Color.White.copy(alpha = 0f),
+                        startX = startX,
+                        endX = endX,
+                        tileMode = androidx.compose.ui.graphics.TileMode.Clamp
                     )
                 )
             } else {

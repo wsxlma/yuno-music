@@ -3,6 +3,7 @@ package com.xiaoliu.yuno.core.playback
 import android.content.ComponentName
 import android.content.Context
 import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -45,7 +46,8 @@ interface StreamResolver {
  */
 class PlaybackController(
     private val context: Context,
-    private val resolver: StreamResolver
+    private val resolver: StreamResolver,
+    private val history: PlayHistoryStore? = null
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -77,6 +79,15 @@ class PlaybackController(
             controller = c
             _connected.value = c != null
             c?.addListener(object : Player.Listener {
+                // 审计 #7：点歌、自动切歌、上一首/下一首都从这里进历史；
+                // 单曲循环回到开头不算新的一次（REPEAT），同曲 5 分钟内去重交给 store。
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    val item = mediaItem ?: return
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) return
+                    val track = item.toTrack()
+                    history?.let { store -> scope.launch { store.record(track) } }
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     // 诊断日志：全曲 DRM/manifest 失败现场证据 ——
                     // 错误码 + 完整 cause 链 + 最深层异常的堆栈（NPE 定位靠它）

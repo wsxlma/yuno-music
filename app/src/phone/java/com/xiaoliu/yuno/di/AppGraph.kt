@@ -19,7 +19,7 @@ import com.xiaoliu.yuno.feature.search.SearchViewModel
 class AppGraph(app: Application) : AppGraphCore(app) {
 
     val viewModelFactory: ViewModelProvider.Factory = viewModelFactory {
-        initializer { HomeViewModel(catalogRepository, localCache, playbackController) }
+        initializer { HomeViewModel(catalogRepository, libraryRepository, playHistoryStore, localCache, playbackController) }
         initializer { SearchViewModel(catalogRepository, playbackController) }
         initializer { AlbumWallViewModel(libraryRepository, localCache, playbackController) }
         initializer { PlayerViewModel(playbackController, lyricsRepository, favoriteStore) }
