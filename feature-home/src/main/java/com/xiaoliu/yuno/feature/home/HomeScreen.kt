@@ -1,5 +1,9 @@
 package com.xiaoliu.yuno.feature.home
 
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableIntStateOf
 import dev.chrisbanes.haze.rememberHazeState
@@ -165,7 +169,7 @@ fun HomeScreen(
     }
     // 顶栏只记展开态的最大高度：标题折叠时列表内边距不跟着抖
     var headerHeightPx by remember { mutableIntStateOf(0) }
-    val headerPad = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else 64.dp
+    val headerPad = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } else 64.dp + WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val pageBg = MaterialTheme.colorScheme.background
     // M3 大标题折叠：列表滚动前 ~300px 内，标题 34sp → 21sp
     val collapseFraction = remember {
@@ -239,6 +243,8 @@ fun HomeScreen(
                 )
         ) {
             Column {
+                // 沉浸式：毛玻璃铺到状态栏后面，标题自己让到状态栏下方
+                Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
                 HomeHeader(scrollProvider = { collapseFraction.value })
                 Spacer(Modifier.height(HEADER_FADE))
             }

@@ -60,16 +60,18 @@ data class ArtworkTheme(
             val hsv = FloatArray(3)
             android.graphics.Color.colorToHSV(seed.toArgb(), hsv)
             val hue = hsv[0]
-            val saturation = (hsv[1] * 0.85f).coerceIn(0.18f, MAX_SATURATION)
+            // 3.0.3-r：下限 0.18 → 0.10，本来很灰的封面不再被硬拉出颜色
+            val saturation = (hsv[1] * 0.85f).coerceIn(0.10f, MAX_SATURATION)
             fun tone(luminance: Float, satScale: Float = 1f) =
                 Color(android.graphics.Color.HSVToColor(
                     floatArrayOf(hue, (saturation * satScale).coerceIn(0f, 1f), 1f)
                 )).withLuminance(luminance)
             return ArtworkTheme(
-                background = tone(L_BACKGROUND),
-                backgroundTop = tone(L_BACKGROUND_TOP, 1.05f),
-                surface = tone(L_SURFACE, 0.95f),
-                surfaceHigh = tone(L_SURFACE_HIGH, 0.9f),
+                // 深色档饱和度打折：高饱和暖色压到 0.085 明度就是泥红棕（真机魔杰座 #704440）
+                background = tone(L_BACKGROUND, 0.50f),
+                backgroundTop = tone(L_BACKGROUND_TOP, 0.55f),
+                surface = tone(L_SURFACE, 0.55f),
+                surfaceHigh = tone(L_SURFACE_HIGH, 0.55f),
                 onSurfaceVariant = tone(L_TEXT, 0.35f),
                 outline = tone(L_OUTLINE, 1f).copy(alpha = 0.22f)
             )

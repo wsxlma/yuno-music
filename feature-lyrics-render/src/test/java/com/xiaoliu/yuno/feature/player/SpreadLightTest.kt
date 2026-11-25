@@ -98,4 +98,33 @@ class SpreadLightTest {
             prev = g
         }
     }
+
+    /** 真机「求」字：当前句里唱到的部分第一帧就是 1，不等整行淡入。 */
+    @Test
+    fun sungPartOfCurrentLineIsFullyLitRegardlessOfFocus() {
+        for (f in listOf(0f, 0.1f, 0.3f, 0.6f, 1f)) {
+            assertEquals("focus=$f", 1f, SpreadLight.litAlpha(true, f), 0.0001f)
+        }
+    }
+
+    @Test
+    fun pastLineFadesBackToOtherDim() {
+        assertEquals(SpreadLight.OTHER_DIM, SpreadLight.litAlpha(false, 0f), 0.0001f)
+        assertEquals(1f, SpreadLight.litAlpha(false, 1f), 0.0001f)
+    }
+
+    /** 三档分明：其他句 < 当前句未唱 < 唱到；暗底连续过渡、不越档。 */
+    @Test
+    fun threeBrightnessTiersAreDistinctAndContinuous() {
+        assertTrue(SpreadLight.OTHER_DIM < SpreadLight.CURRENT_DIM - 0.15f)
+        assertTrue(SpreadLight.CURRENT_DIM < 0.6f)
+        assertEquals(SpreadLight.OTHER_DIM, SpreadLight.dimAlpha(0f), 0.0001f)
+        assertEquals(SpreadLight.CURRENT_DIM, SpreadLight.dimAlpha(1f), 0.0001f)
+        var prev = SpreadLight.dimAlpha(0f)
+        for (i in 1..50) {
+            val a = SpreadLight.dimAlpha(i / 50f)
+            assertTrue(a >= prev - 0.0001f && a - prev < 0.01f)
+            prev = a
+        }
+    }
 }

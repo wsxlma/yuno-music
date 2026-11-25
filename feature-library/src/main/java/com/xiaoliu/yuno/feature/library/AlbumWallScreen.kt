@@ -1,5 +1,6 @@
 package com.xiaoliu.yuno.feature.library
 
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -296,7 +297,7 @@ fun AlbumWallScreen(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(190.dp)
+                    .height(220.dp)
                     .align(Alignment.TopCenter)
                     .background(
                         Brush.verticalGradient(
@@ -315,6 +316,7 @@ fun AlbumWallScreen(
                     .graphicsLayer {
                         alpha = (1f - (abs(pan.x) + abs(pan.y)) / 640f).coerceIn(0f, 1f)
                     }
+                    .statusBarsPadding()
                     .padding(start = 22.dp, top = 10.dp)
             ) {
                 Text(

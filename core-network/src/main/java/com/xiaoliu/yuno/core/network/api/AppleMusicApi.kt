@@ -240,9 +240,19 @@ class AppleMusicApi(
             .mapNotNull(::resourceToAlbum)
     }
 
-    /** 资料库歌单详情（含曲目；include=tracks）—— 点开资料库歌单用 */
+    /**
+     * 歌单详情（含曲目；include=tracks）。
+     *
+     * 3.0.3-r：按 id 前缀分流。`p.` 是资料库歌单，走 /me/library；
+     * `pl.`（编辑精选、个人 Mix `pl.pm-`）是曲库歌单，必须走 /catalog/{storefront}，
+     * 否则资料库接口一律 404（「为你精选的歌单」全部打不开的根因）。
+     */
     suspend fun libraryPlaylistDetail(playlistId: String): PlaylistDetail? {
-        val url = "https://api.music.apple.com/v1/me/library/playlists/$playlistId?include=tracks"
+        val url = if (playlistId.startsWith("pl.")) {
+            "https://api.music.apple.com/v1/catalog/${storefront()}/playlists/$playlistId?include=tracks"
+        } else {
+            "https://api.music.apple.com/v1/me/library/playlists/$playlistId?include=tracks"
+        }
         val res = parse(Http.get(url, headers(useUserToken = true)))
             ?.arr("data").toObjects().firstOrNull() ?: return null
         val playlist = resourceToPlaylist(res) ?: return null

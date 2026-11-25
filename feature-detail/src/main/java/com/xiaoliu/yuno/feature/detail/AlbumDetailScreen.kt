@@ -81,9 +81,9 @@ fun AlbumDetailScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val detail = state.detail
     val palette = rememberArtworkPalette(detail?.album?.artworkUrl)
-    val theme = com.xiaoliu.yuno.core.ui.theme.ArtworkTheme.from(palette.dominant)
+    val theme = com.xiaoliu.yuno.core.ui.theme.ArtworkTheme.from(palette.edge)
 
-    com.xiaoliu.yuno.core.ui.theme.ProvideArtworkTheme(palette.dominant) {
+    com.xiaoliu.yuno.core.ui.theme.ProvideArtworkTheme(palette.edge) {
     Box(
         modifier
             .fillMaxSize()
@@ -179,7 +179,7 @@ private fun CollectionHero(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(statusTop + coverSize + 48.dp)
+                .height(coverSize + 48.dp)
                 .clipToBounds()
         ) {
             AsyncImage(
@@ -208,7 +208,6 @@ private fun CollectionHero(
             )
             Box(
                 Modifier
-                    .padding(top = statusTop)
                     .size(coverSize)
                     .onGloballyPositioned {
                         onCoverBounds?.invoke(Rect(it.positionInRoot(), it.size.toSize()))
@@ -236,6 +235,18 @@ private fun CollectionHero(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            // 沉浸式：状态栏图标直接浮在封面上；顶部压一层很淡的黑→透明，浅色封面也看得清图标
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(statusTop + 56.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.42f),
+                            1f to Color.Transparent
+                        )
+                    )
+            )
             Row(
                 Modifier
                     .statusBarsPadding()

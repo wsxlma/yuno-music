@@ -252,6 +252,11 @@ fun LyricsView(
     val currentIndex by remember(timeline) {
         derivedStateOf { timeline.indexOfLineAt(positionMs.value) }
     }
+    // 3.0.3-r：下一句提前 LEAD_MS 亮起（暗底升到当前句档），第一个字开唱时整行已就位。
+    // derivedStateOf 只在下标变化时通知，不会每帧重组整列。
+    val leadIndex by remember(timeline) {
+        derivedStateOf { timeline.indexOfLineAt(positionMs.value + SpreadLight.LEAD_MS) }
+    }
     val timeGap by remember(timeline) {
         derivedStateOf { timeline.isInGap(positionMs.value) }
     }
@@ -318,9 +323,10 @@ fun LyricsView(
             // ── 歌词行 ────────────────────────────────────────────────
             itemsIndexed(lines, key = { index, _ -> index }) { index, line ->
                 val isCurrent = index == currentIndex
-                val wasLineCurrent = index <= currentIndex
+                val isLit = isCurrent || index == leadIndex
+                val wasLineCurrent = index <= currentIndex || index == leadIndex
                 val focus by animateFloatAsState(
-                    targetValue = if (isCurrent) 1f else 0f,
+                    targetValue = if (isLit) 1f else 0f,
                     animationSpec = tween(480, easing = FastOutSlowInEasing),
                     label = "lineFocus"
                 )
@@ -398,7 +404,7 @@ fun LyricsView(
 
                     else -> KaraokeLine(
                         line = line, timeline = timeline,
-                        wasLineCurrent = wasLineCurrent, focus = focus,
+                        wasLineCurrent = wasLineCurrent, isLit = isLit, focus = focus,
                         lineZoom = lineZoom,
                         positionMs = positionMs, modifier = rowModifier
                     )
@@ -460,6 +466,8 @@ private fun KaraokeLine(
     line: LyricLine,
     timeline: LyricsTimeline,
     wasLineCurrent: Boolean,
+    /** 本句是当前句（或即将开唱）：唱到的部分恒为全亮 */
+    isLit: Boolean,
     focus: Float,
     lineZoom: Float,
     positionMs: State<Long>,
@@ -518,13 +526,14 @@ private fun KaraokeLine(
             Modifier
                 .fillMaxWidth()
                 .height(canvasHeight)
-                // 真机 Beta11：**唱完的句子要和没播的一样暗**。
-                // 旧法 0.6 + 0.4×focus → 唱完停在 0.6，比未唱行（0.30）亮一倍。
-                // 现在统一收敛到 INACTIVE_ALPHA，只在"是当前句"时亮起来。
-                .graphicsLayer { alpha = INACTIVE_ALPHA + (1f - INACTIVE_ALPHA) * focus }
+            // 3.0.3-r：不再给整行套透明度（它把唱到的白字也乘暗了 →「求」字先灰、半秒后突然变白）。
+            // 亮层与暗底分开算：唱到的部分 = litAlpha（当前句恒 1），未唱 = dimAlpha（三档过渡）。
         ) {
             if (text.isEmpty()) return@Canvas
             val pos = positionMs.value
+            val lit = SpreadLight.litAlpha(isLit, focus)
+            val litWhite = Color.White.copy(alpha = lit)
+            val dimNow = Color.White.copy(alpha = SpreadLight.dimAlpha(focus))
 
             for (i in chars.indices) {
                 val cell = cells[i]
@@ -536,7 +545,7 @@ private fun KaraokeLine(
                 val at = Offset(cell.left, cell.top)
 
                 // 暗底子（未唱 / 正在唱的未揭示部分）
-                val dim = Color.White.copy(alpha = UNSUNG_ALPHA)
+                val dim = dimNow
 
                 // 字放大（3.0.2-r）：与亮度解耦，按 SpreadLight.growAt 平滑长大。
                 //   短字也至少用 GROW_MIN_MS，唱完继续长完再锁定（「花开不谢」）；
@@ -547,8 +556,9 @@ private fun KaraokeLine(
                 // 光晕层改走 WebView（方法 B），Canvas 只画底子 + 揭示（drawChar）
                 drawChar(
                     this, layout, at, cell,
-                    if (p >= 1f) Color.White else dim,
-                    scale, p, scalePivotY = cell.bottom
+                    if (p >= 1f) litWhite else dim,
+                    scale, p, scalePivotY = cell.bottom,
+                    litAlpha = lit
                 )
             }
         }
@@ -578,8 +588,11 @@ fun drawChar(
     baseColor: Color,
     scale: Float,
     reveal: Float,
-    scalePivotY: Float
+    scalePivotY: Float,
+    /** 唱到部分的不透明度（竖屏：当前句恒 1，成过去时随行暗回去） */
+    litAlpha: Float = 1f
 ) = with(scope) {
+    val lit = Color.White.copy(alpha = litAlpha.coerceIn(0f, 1f))
     // 跨折行的字裁剪矩形无法定义（right < left）→ 一律不裁剪整字画
     val canClip = !cell.wraps && cell.safeWidth > 0f
 
@@ -605,7 +618,7 @@ fun drawChar(
                     textLayoutResult = layout,
                     topLeft = at,
                     brush = Brush.horizontalGradient(
-                        0f to Color.White,
+                        0f to lit,
                         1f to Color.White.copy(alpha = 0f),
                         startX = startX,
                         endX = endX,
@@ -616,13 +629,13 @@ fun drawChar(
                 // 跨折行（裁剪矩形无法定义）：整字画，按 reveal 从透明渐到实白
                 drawText(
                     textLayoutResult = layout,
-                    color = Color.White.copy(alpha = reveal),
+                    color = Color.White.copy(alpha = reveal * litAlpha),
                     topLeft = at
                 )
             }
         } else if (reveal >= 1f) {
             // 全亮：整字白（底子已是白，这里补一层保证盖满）
-            drawText(textLayoutResult = layout, color = Color.White, topLeft = at)
+            drawText(textLayoutResult = layout, color = lit, topLeft = at)
         }
     }
 

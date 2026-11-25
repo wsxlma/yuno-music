@@ -1,5 +1,6 @@
 package com.xiaoliu.yuno.feature.search
 
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Arrangement
 import com.xiaoliu.yuno.core.ui.formatDuration
 import androidx.compose.foundation.layout.Box
@@ -111,7 +112,7 @@ fun SearchScreen(
         }
     }
 
-    Column(modifier.fillMaxSize()) {
+    Column(modifier.fillMaxSize().statusBarsPadding()) {
         Box(Modifier.fillMaxWidth()) {
             CollapsingHeader(
                 title = "搜索",
