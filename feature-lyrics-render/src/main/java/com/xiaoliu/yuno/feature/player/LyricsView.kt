@@ -179,8 +179,10 @@ private const val DEPTH_DIM = 0.45f
 private val DEPTH_BLUR = 4.4.dp
 
 /** 等待球用的「·」：中文字体里偏小，单独放大；三颗中心间距按字号比例 */
-private const val DOT_FONT_SCALE = 1.2f
-private const val DOT_STEP_EM = 0.55f
+// 3.0.10-r：真机「三个特别小的点，观感极差」→ 放大到 2.6 倍字号（墨迹约 10dp），
+// 间距按**基础字号**算，不跟着放大倍数一起变宽。
+private const val DOT_FONT_SCALE = 2.6f
+private const val DOT_STEP_EM = 0.62f
 
 private fun lyricTextStyle(
     family: FontFamily?,
@@ -628,8 +630,9 @@ private fun WaitingDotsRow(
         val inkY = dot.firstBaseline - fontPx * 0.30f
         val top = size.height / 2f - inkY
         val halfBox = dot.size.width / 2f
-        val step = fontPx * DOT_STEP_EM
-        val firstInkX = fontPx * 0.12f   // 第一颗墨迹贴左边，和歌词首字对齐
+        val basePx = LyricFontSize.toPx()
+        val step = basePx * DOT_STEP_EM
+        val firstInkX = basePx * 0.10f   // 第一颗墨迹贴左边，和歌词首字对齐
         for (i in 0..2) {
             val cx = firstInkX + i * step
             val a = WaitingDots.alpha(i, pos, gap.startMs, gap.endMs) * presence

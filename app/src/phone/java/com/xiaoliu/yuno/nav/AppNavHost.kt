@@ -8,6 +8,7 @@ import androidx.compose.animation.core.LinearEasing
 import com.xiaoliu.yuno.core.ui.transition.ContainerTransformBox
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import com.xiaoliu.yuno.core.ui.transition.LocalCoverHandoff
 import com.xiaoliu.yuno.core.ui.transition.CoverHandoff
 import androidx.compose.ui.layout.positionInRoot
@@ -358,6 +359,8 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                     .graphicsLayer {
                         shape = windowShape(win, cornerPx)
                         clip = true
+                        // 收起最后 15% 淡出，交回底下真正的迷你胶囊（同位置、同尺寸，看不出替换）
+                        alpha = ((1f - p) / 0.15f).coerceIn(0f, 1f)
                     }
             ) {
                 Box(
@@ -375,55 +378,15 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                         vm = playerVm,
                         onClose = { closePlayer() },
                         modifier = Modifier.fillMaxSize(),
-                        // 页面自身的淡入/封面交接仍按 p 走（收起态整页透明，
-                        // 露出下面的迷你胶囊；封面由根层的共享封面接力）
-                        heroProgress = p
+                        // 3.0.10-r：不再另飞一张"共享封面"（真机：拖动时凭空多出一个圆图）。
+                        // 整页始终可见 —— 胶囊窗里露出来的就是页面自己的封面 + 旁边那两行字，
+                        // 跟着手指一起长出来。
+                        heroProgress = 0f
                     )
                 }
             }
         }
 
-        // ——— 共享封面：从迷你胶囊的封面长到顶栏封面，关闭时原路缩回 ———
-        val p = sheetProgress.value
-        if (sheetVisible && p > 0.001f && heroTrack != null) {
-            val target = Rect(
-                with(density) { 20.dp.toPx() },
-                statusBarTopPx + with(density) { 14.dp.toPx() },
-                with(density) { 82.dp.toPx() },
-                statusBarTopPx + with(density) { 76.dp.toPx() }
-            )
-            val fallbackStart = (heroStartBounds ?: miniBounds)?.let {
-                val inset = with(density) { 12.dp.toPx() }
-                val cover = with(density) { 40.dp.toPx() }
-                Rect(it.left + inset, it.top + (it.height - cover) / 2f, it.left + inset + cover, it.top + (it.height + cover) / 2f)
-            } ?: Rect(
-                screenWidthPx / 2f - with(density) { 20.dp.toPx() },
-                screenHeightPx - with(density) { 90.dp.toPx() },
-                screenWidthPx / 2f + with(density) { 20.dp.toPx() },
-                screenHeightPx - with(density) { 50.dp.toPx() }
-            )
-            val start = heroStartCover ?: miniCoverBounds ?: fallbackStart
-            val t = 1f - p
-            val hero = Rect(
-                start.left + (target.left - start.left) * t,
-                start.top + (target.top - start.top) * t,
-                start.left + (target.right - start.left) * t,
-                start.top + (target.bottom - start.top) * t
-            )
-            val radius = with(density) { (11f + (10f - 11f) * t).dp.toPx() }
-            AsyncImage(
-                model = heroTrack?.artworkUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .offset { IntOffset(hero.left.roundToInt(), hero.top.roundToInt()) }
-                    .size(
-                        with(density) { hero.width.toDp() },
-                        with(density) { hero.height.toDp() }
-                    )
-                    .clip(RoundedCornerShape(with(density) { radius.toDp() }))
-            )
-        }
     }
 }
 
@@ -596,12 +559,14 @@ private fun DetailHost(
     fun close() {
         if (closing) return
         closing = true
-        // 先退栈：主页立刻回到底下（popEnter = None），本页靠 popExit 留在上面播完缩回。
-        // 中间不再有「两边都不在」的那段黑屏。
-        onSelfClose()
+        // 3.0.10-r：**先播完再退栈**。
+        //   旧法先 popBackStack：popExit 只把本页留 576ms，而退栈瞬间
+        //   本页的作用域被取消 → 动画停在半路（真机：卡片顿住一秒才消失）。
+        //   现在缩回全过程都有本页在场，落到卡片那一帧才退栈、才把源卡片显出来。
         scope.launch {
             p.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = LinearEasing))
             if (hideKey != null && handoff?.hiddenKey == hideKey) handoff.hiddenKey = null
+            onSelfClose()
         }
     }
 
@@ -632,4 +597,5 @@ private val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 // 透明度几乎不变的「占时」转场：真正的动画在 DetailHost 里
 private val DetailEnter = fadeIn(tween(DETAIL_OPEN_MS), initialAlpha = 0.999f)
 private val DetailKeepUnder = fadeOut(tween(DETAIL_OPEN_MS + 40), targetAlpha = 0.999f)
-private val DetailPopExit = fadeOut(tween(DETAIL_CLOSE_MS + 16), targetAlpha = 0.999f)
+// 已经自己缩回到卡片了，退栈时不需要再补一个淡出（补了反而会多一帧重影）
+private val DetailPopExit = ExitTransition.None
