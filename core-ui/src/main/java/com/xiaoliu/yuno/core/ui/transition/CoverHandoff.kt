@@ -1,5 +1,8 @@
 package com.xiaoliu.yuno.core.ui.transition
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -25,6 +28,12 @@ class CoverHandoff {
     data class Offer(val key: String, val rect: Rect, val url: String, val atMs: Long)
 
     private var pending: Offer? = null
+
+    /**
+     * 3.0.6-r：正在一镜到底的卡片 key。起飞时设上、落回卡片那一帧清掉；
+     * 卡片读到自己的 key 就 alpha = 0 —— 返回时不再「飞回来的图和原图叠在一起再卡一下」。
+     */
+    var hiddenKey by mutableStateOf<String?>(null)
 
     fun offer(key: String, rect: Rect, url: String) {
         if (rect.width < 2f || rect.height < 2f || url.isBlank()) return

@@ -1,5 +1,6 @@
 package com.xiaoliu.yuno.feature.home
 
+import androidx.compose.animation.core.LinearEasing
 import com.xiaoliu.yuno.core.ui.transition.ContainerTransformBox
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.animation.core.CubicBezierEasing
@@ -273,6 +274,7 @@ fun HomeScreen(
         ContainerTransformBox(
             origin = sourceRect,
             progress = { hero.value },
+            closing = { mixClosing },
             backShrink = { mixBack.value }
         ) {
             MixDetailScreen(
@@ -534,6 +536,7 @@ private fun PlaylistCard(playlist: Playlist, onClick: () -> Unit) {
                 .width(150.dp)
                 .height(150.dp)
                 .onGloballyPositioned { coverRect[0] = Rect(it.positionInRoot(), it.size.toSize()) }
+                .graphicsLayer { alpha = if (handoff?.hiddenKey == playlist.id) 0f else 1f }
         )
         Spacer(Modifier.height(8.dp))
         Text(
@@ -601,9 +604,10 @@ private fun List<HomeSection>.findMix(kind: HomeMixKind?): HomeMix? = when (kind
     HomeMixKind.WEEKLY -> filterIsInstance<HomeSection.Weekly>().firstOrNull()?.mix
 }
 
-private const val MIX_OPEN_MS = 420
-private const val MIX_CLOSE_MS = 380
-private val MixEmphasized = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+private const val MIX_OPEN_MS = 620
+private const val MIX_CLOSE_MS = 560
+// 3.0.6-r：线性时间驱动，各层曲线在 core-ui ContainerTransform.phases 里套
+private val MixEmphasized = LinearEasing
 private const val BACK_SCALE = 0.1f
 
 /** 与 [MixDetailScreen] 顶部大图同高。 */

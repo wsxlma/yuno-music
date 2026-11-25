@@ -1,5 +1,6 @@
 package com.xiaoliu.yuno.core.ui.component
 
+import androidx.compose.ui.graphics.graphicsLayer
 import com.xiaoliu.yuno.core.ui.transition.LocalCoverHandoff
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.layout.positionInRoot
@@ -110,6 +111,7 @@ fun AlbumCard(
             modifier = Modifier
                 .size(coverSize)
                 .onGloballyPositioned { coverRect[0] = Rect(it.positionInRoot(), it.size.toSize()) }
+                .graphicsLayer { alpha = if (handoff?.hiddenKey == album.id) 0f else 1f }
                 .shadow(
                     elevation = 14.dp,
                     shape = RoundedCornerShape(24.dp),
