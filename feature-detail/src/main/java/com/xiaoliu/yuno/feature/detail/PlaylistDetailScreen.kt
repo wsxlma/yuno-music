@@ -1,5 +1,6 @@
 package com.xiaoliu.yuno.feature.detail
 
+import com.xiaoliu.yuno.core.ui.transition.LocalDetailReveal
 import com.xiaoliu.yuno.core.ui.transition.detailReveal
 import coil3.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
@@ -167,6 +168,7 @@ private fun PldHero(
     hazeState: HazeState
 ) {
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val detailMask = LocalDetailReveal.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val coverSize = maxWidth
         Box(
@@ -209,7 +211,7 @@ private fun PldHero(
                             brush = Brush.verticalGradient(
                                 0f to Color.Black,
                                 0.70f to Color.Black,
-                                1f to Color.Transparent
+                                1f to Color.Black.copy(alpha = 1f - detailMask().coerceIn(0f, 1f))
                             ),
                             blendMode = BlendMode.DstIn
                         )

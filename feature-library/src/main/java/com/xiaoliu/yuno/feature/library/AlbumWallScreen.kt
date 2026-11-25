@@ -288,6 +288,8 @@ fun AlbumWallScreen(
                             val steps = (card.x + card.y) / unitPx
                             (steps * 26f).roundToInt().coerceIn(0, 420).toLong()
                         },
+                        itemKey = (card.item as? WallItem.AlbumTile)?.album?.id
+                            ?: (card.item as? WallItem.PlaylistTile)?.playlist?.id,
                         onSelect = { vm.select(card.slot) },
                         onLongPress = { rect ->
                             // 3.0.4-r 一镜到底：整页从这张格子按比例长出来（长条、巨卡都一样）
@@ -737,9 +739,12 @@ private fun WallCard(
     entranceDelayMs: Long,
     onSelect: () -> Unit,
     /** 长按打开详情：参数是本格子在根坐标里的矩形（一镜到底的起点） */
-    onLongPress: (Rect) -> Unit
+    onLongPress: (Rect) -> Unit,
+    /** 一镜到底期间被藏起来的格子（与 CoverHandoff.hiddenKey 比对） */
+    itemKey: String? = null
 ) {
     val density = LocalDensity.current
+    val wallHandoff = LocalCoverHandoff.current
     // 只在长按那一刻读：普通容器，拖墙时不触发重组
     val rootRect = remember { arrayOf(Rect.Zero) }
     val width: Dp = with(density) { widthPx.toDp() }
@@ -775,7 +780,7 @@ private fun WallCard(
             .width(width)
             .height(cardH)
             .graphicsLayer {
-                alpha = entrance.value
+                alpha = if (itemKey != null && wallHandoff?.hiddenKey == itemKey) 0f else entrance.value
                 translationY = (1f - entrance.value) * 28.dp.toPx()
             }
             .onGloballyPositioned { rootRect[0] = Rect(it.positionInRoot(), it.size.toSize()) }

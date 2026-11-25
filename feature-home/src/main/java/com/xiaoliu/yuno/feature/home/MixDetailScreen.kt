@@ -1,5 +1,6 @@
 package com.xiaoliu.yuno.feature.home
 
+import com.xiaoliu.yuno.core.ui.transition.LocalDetailReveal
 import com.xiaoliu.yuno.core.ui.transition.detailReveal
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.BlendMode
@@ -87,6 +88,7 @@ fun MixDetailScreen(
                 // 底下是同图放大重模糊 + 主题色渐变；清晰封面自身底部 30% 用 DstIn 渐隐进模糊底，
                 // 不再有单独的 180dp 模糊条（它的上边缘就是那条硬线）。
                 val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                val detailMask = LocalDetailReveal.current
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val coverSize = maxWidth
                     Box(
@@ -129,7 +131,7 @@ fun MixDetailScreen(
                                         brush = Brush.verticalGradient(
                                             0f to Color.Black,
                                             0.70f to Color.Black,
-                                            1f to Color.Transparent
+                                            1f to Color.Black.copy(alpha = 1f - detailMask().coerceIn(0f, 1f))
                                         ),
                                         blendMode = BlendMode.DstIn
                                     )

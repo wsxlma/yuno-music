@@ -1,5 +1,7 @@
 package com.xiaoliu.yuno.core.ui.transition
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -24,25 +26,50 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.max
 
 /**
- * 一镜到底（3.0.5-r）：像桌面图标打开 App。
+ * 一镜到底（3.0.6-r）：像桌面图标打开 App。
  *
- * 旧版把整张详情页等比缩到卡片宽 → 起点是一张「迷你整页」（标题、按钮、歌单全在，比卡片高得多），
- * 看起来像凭空出现一页再放大；返回时也是缩回迷你页再淡出。现在：
- *  * 外框就是卡片：裁剪窗从卡片矩形插值到全屏，窗外什么都不画；全程不透明，不淡入淡出。
- *  * 第一帧 = 卡片上那张封面：页面按「封面刚好铺满卡片」缩放（Crop，非方卡居中裁）。
- *  * 两段：进度 0→[COVER_END] 只有封面带着框长到满宽；[REVEAL_START]→1 窗口下沿往下拉开，
- *    标题 / 按钮 / 歌单露出来，浮在封面上的返回键和顶部压暗同时淡入。
- *  * 返回沿同一条进度倒放：先收控件，再缩封面，最后严丝合缝落回卡片。
+ * 3.0.5-r 真机反馈：太快、太廉价；封面先到顶、再像卷轴往下展开，两段接力很生硬。
+ * 现在宿主用**线性时间**驱动 0→1，每一层在自己的时间区间里套自己的曲线，彼此重叠：
+ *
+ *  打开（620ms）
+ *   * 封面外框（左/上/右/封面底边）：时间 0 → 0.70，(0.3, 0, 0, 1) —— 起步柔、落点稳。
+ *   * 窗口下沿展开：时间 **0.10** → 0.95 —— 封面刚起飞就开始往下拉，飞到一半已展开约三成。
+ *     下沿 = lerp(封面当前底边, 屏幕底, 展开)，始终跟在正在飞的封面下面，不脱节、不露空白。
+ *   * 返回键 / 顶部压暗 / 封面底部渐隐：时间 0.35 → 1 —— 起飞那一帧是一张干净的卡片。
+ *
+ *  返回（560ms，同样重叠倒放）
+ *   * 下沿先收（0 → 0.75），返回键 / 压暗 / 渐隐先干脆收掉（0 → 0.45）；
+ *   * 封面晚一点开始缩（0.15 → 1），收尾减速落回卡片；落地那一帧窗口 = 卡片矩形，像素一致。
  *
  * 约定：详情页顶部是「满宽 1:1 封面、从页面 y=0 开始」（专辑 / 歌单 / 集合页同一版式）。
  */
 object ContainerTransform {
-    const val COVER_END = 0.6f
-    const val REVEAL_START = 0.45f
+    private val CoverEase = CubicBezierEasing(0.3f, 0f, 0f, 1f)
+    private val UnrollEase = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+    private val RetractEase = CubicBezierEasing(0.4f, 0f, 1f, 1f)
 
-    fun coverPhase(p: Float): Float = (p / COVER_END).coerceIn(0f, 1f)
+    /** cover：外框从卡片到满宽；unroll：下沿展开；reveal：浮在封面上的东西 + 封面底部渐隐。 */
+    data class Phases(val cover: Float, val unroll: Float, val reveal: Float)
 
-    fun revealPhase(p: Float): Float = ((p - REVEAL_START) / (1f - REVEAL_START)).coerceIn(0f, 1f)
+    private fun seg(t: Float, a: Float, b: Float) = ((t - a) / (b - a)).coerceIn(0f, 1f)
+
+    fun phases(p: Float, closing: Boolean): Phases {
+        val t = p.coerceIn(0f, 1f)
+        return if (!closing) {
+            Phases(
+                cover = CoverEase.transform(seg(t, 0f, 0.70f)),
+                unroll = UnrollEase.transform(seg(t, 0.10f, 0.95f)),
+                reveal = FastOutSlowInEasing.transform(seg(t, 0.35f, 1f))
+            )
+        } else {
+            val u = 1f - t
+            Phases(
+                cover = 1f - CoverEase.transform(seg(u, 0.15f, 1f)),
+                unroll = 1f - UnrollEase.transform(seg(u, 0f, 0.75f)),
+                reveal = 1f - RetractEase.transform(seg(u, 0f, 0.45f))
+            )
+        }
+    }
 
     /** 页面缩放起点：封面（边长 = 页宽）刚好以 Crop 方式铺满卡片。 */
     fun startScale(card: Rect, pageWidth: Float): Float =
@@ -50,21 +77,20 @@ object ContainerTransform {
 
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
-    /** 裁剪窗（页面外层坐标）。 */
-    fun window(card: Rect, w: Float, h: Float, p: Float): Rect {
-        val c = coverPhase(p)
-        val r = revealPhase(p)
+    /** 裁剪窗（宿主坐标）。下沿不超出当前缩放后的页面底边，也不高于封面底边。 */
+    fun window(card: Rect, w: Float, h: Float, ph: Phases): Rect {
+        val c = ph.cover
+        val s0 = startScale(card, w)
+        val sc = s0 + (1f - s0) * c
+        val ty = (card.center.y - s0 * w / 2f) * (1f - c)
+        val pageBottom = ty + sc * h
         val coverBottom = lerp(card.bottom, w, c)
-        return Rect(
-            lerp(card.left, 0f, c),
-            lerp(card.top, 0f, c),
-            lerp(card.right, w, c),
-            lerp(coverBottom, h, r)
-        )
+        val bottom = minOf(lerp(coverBottom, h, ph.unroll), pageBottom).coerceAtLeast(coverBottom)
+        return Rect(lerp(card.left, 0f, c), lerp(card.top, 0f, c), lerp(card.right, w, c), bottom)
     }
 }
 
-/** 详情页里「封面之外」的东西读这个进度：0 = 只剩封面，1 = 全部就位。 */
+/** 详情页里「浮在封面上」的东西读这个进度：0 = 只剩干净的封面，1 = 全部就位。 */
 val LocalDetailReveal = staticCompositionLocalOf<() -> Float> { { 1f } }
 
 /** 跟着 [LocalDetailReveal] 淡入并轻微上移（绘制阶段读，不重组）。 */
@@ -84,20 +110,22 @@ private class WindowShape(private val rect: Rect, private val corner: Float) : S
 
 /**
  * 详情页的容器变换宿主。[origin] = 被点卡片在本宿主坐标里的矩形；null 时退化为轻微侧滑 + 渐显。
- * [backShrink] 是预测性返回拖动进度（0..1），整体再缩一点、圆角长出来。
+ * [progress] 必须是**线性时间**（各层曲线在 [ContainerTransform.phases] 里套）；
+ * [closing] 区分打开 / 返回两套时间轴；[backShrink] 是预测性返回拖动进度（0..1）。
  */
 @Composable
 fun ContainerTransformBox(
     origin: Rect?,
     progress: () -> Float,
     modifier: Modifier = Modifier,
+    closing: () -> Boolean = { false },
     backShrink: () -> Float = { 0f },
     cardCorner: Dp = 24.dp,
     content: @Composable () -> Unit
 ) {
     val cornerPx = with(LocalDensity.current) { cardCorner.toPx() }
     val reveal = remember(origin) {
-        if (origin == null) ({ 1f }) else ({ ContainerTransform.revealPhase(progress()) })
+        if (origin == null) ({ 1f }) else ({ ContainerTransform.phases(progress(), closing()).reveal })
     }
     CompositionLocalProvider(LocalDetailReveal provides reveal) {
         Box(
@@ -115,10 +143,13 @@ fun ContainerTransformBox(
                         scaleY = s
                         return@graphicsLayer
                     }
-                    val win = ContainerTransform.window(o, size.width, size.height, p)
-                    val corner = cornerPx * (1f - ContainerTransform.coverPhase(p)) + cornerPx * back
+                    val ph = ContainerTransform.phases(p, closing())
+                    val win = ContainerTransform.window(o, size.width, size.height, ph)
+                    val corner = cornerPx * (1f - ph.cover) + cornerPx * back
                     shape = WindowShape(win, corner)
                     clip = true
+                    // 飞行时给一点浮起感，落地时收回 0（与卡片一致）
+                    shadowElevation = 12.dp.toPx() * (1f - ph.cover) * ph.cover * 4f
                     val s = 1f - 0.1f * back
                     scaleX = s
                     scaleY = s
@@ -130,7 +161,7 @@ fun ContainerTransformBox(
                     .graphicsLayer {
                         val o = origin ?: return@graphicsLayer
                         if (size.width <= 0f) return@graphicsLayer
-                        val c = ContainerTransform.coverPhase(progress())
+                        val c = ContainerTransform.phases(progress(), closing()).cover
                         val w = size.width
                         val s0 = ContainerTransform.startScale(o, w)
                         val sc = s0 + (1f - s0) * c

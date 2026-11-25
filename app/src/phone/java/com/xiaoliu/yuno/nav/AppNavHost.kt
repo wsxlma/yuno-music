@@ -1,5 +1,8 @@
 package com.xiaoliu.yuno.nav
 
+import com.xiaoliu.yuno.core.ui.transition.ContainerTransform
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.animation.core.LinearEasing
 import com.xiaoliu.yuno.core.ui.transition.ContainerTransformBox
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.EnterTransition
@@ -154,9 +157,12 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
     val rootOrigin = remember { arrayOf(Offset.Zero) }
     // 只在打开那一刻写、详情页首次组合时读一次：普通容器，不触发重组
     val pendingOrigin = remember { arrayOf<Rect?>(null) }
+    val pendingKey = remember { arrayOf<String?>(null) }
 
     fun openDetail(route: String, key: String) {
-        pendingOrigin[0] = coverHandoff.take(key)?.rect?.translate(-rootOrigin[0])
+        val offer = coverHandoff.take(key)
+        pendingOrigin[0] = offer?.rect?.translate(-rootOrigin[0])
+        pendingKey[0] = offer?.key
         rootNav.navigate(route)
     }
 
@@ -265,7 +271,13 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                 arguments = listOf(navArgument("albumId") { type = NavType.StringType })
             ) {
                 val origin = remember { pendingOrigin[0].also { pendingOrigin[0] = null } }
-                DetailHost(onSelfClose = { rootNav.popBackStack() }, origin = origin) { close ->
+                val hideKey = remember { pendingKey[0].also { pendingKey[0] = null } }
+                DetailHost(
+                    onSelfClose = { rootNav.popBackStack() },
+                    origin = origin,
+                    handoff = coverHandoff,
+                    hideKey = hideKey
+                ) { close ->
                     val vm: AlbumDetailViewModel = viewModel(factory = graph.viewModelFactory)
                     AlbumDetailScreen(
                         vm = vm,
@@ -281,7 +293,13 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                 arguments = listOf(navArgument("playlistId") { type = NavType.StringType })
             ) {
                 val origin = remember { pendingOrigin[0].also { pendingOrigin[0] = null } }
-                DetailHost(onSelfClose = { rootNav.popBackStack() }, origin = origin) { close ->
+                val hideKey = remember { pendingKey[0].also { pendingKey[0] = null } }
+                DetailHost(
+                    onSelfClose = { rootNav.popBackStack() },
+                    origin = origin,
+                    handoff = coverHandoff,
+                    hideKey = hideKey
+                ) { close ->
                     val vm: PlaylistDetailViewModel = viewModel(factory = graph.viewModelFactory)
                     PlaylistDetailScreen(
                         vm = vm,
@@ -533,14 +551,24 @@ private fun DetailHost(
     onSelfClose: () -> Unit,
     /** 被点卡片在根坐标里的矩形；null = 没有来源卡片，走轻微侧滑 + 渐显 */
     origin: Rect? = null,
+    handoff: CoverHandoff? = null,
+    /** 起飞时藏起来的源卡片 key；落回卡片那一帧再显示 */
+    hideKey: String? = null,
     content: @Composable (close: () -> Unit) -> Unit
 ) {
     val p = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
+    // 3.0.6-r：起飞那一刻藏掉源卡片，落回卡片的同一帧再显示（不再两张图叠在一起）
+    DisposableEffect(Unit) {
+        if (origin != null && hideKey != null) handoff?.hiddenKey = hideKey
+        onDispose { if (hideKey != null && handoff?.hiddenKey == hideKey) handoff.hiddenKey = null }
+    }
+
+    // 线性时间驱动；各层（封面 / 下沿展开 / 浮层）的曲线与重叠区间在 ContainerTransform.phases 里
     LaunchedEffect(Unit) {
-        p.animateTo(1f, tween(DETAIL_OPEN_MS, easing = EmphasizedDecelerate))
+        p.animateTo(1f, tween(DETAIL_OPEN_MS, easing = LinearEasing))
     }
 
     fun close() {
@@ -549,7 +577,10 @@ private fun DetailHost(
         // 先退栈：主页立刻回到底下（popEnter = None），本页靠 popExit 留在上面播完缩回。
         // 中间不再有「两边都不在」的那段黑屏。
         onSelfClose()
-        scope.launch { p.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = EmphasizedDecelerate)) }
+        scope.launch {
+            p.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = LinearEasing))
+            if (hideKey != null && handoff?.hiddenKey == hideKey) handoff.hiddenKey = null
+        }
     }
 
     BackHandler(enabled = !closing) { close() }
@@ -559,22 +590,24 @@ private fun DetailHost(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = p.value }
+                .graphicsLayer {
+                    alpha = if (origin != null) ContainerTransform.phases(p.value, closing).cover else p.value
+                }
                 .background(Color.Black.copy(alpha = 0.32f))
         )
         // 3.0.5-r：桌面图标式打开 —— 卡片外框 + 先封面、后控件（见 core-ui ContainerTransform）
-        ContainerTransformBox(origin = origin, progress = { p.value }) {
+        ContainerTransformBox(origin = origin, progress = { p.value }, closing = { closing }) {
             content({ close() })
         }
     }
 }
 
-private const val DETAIL_OPEN_MS = 420
-private const val DETAIL_CLOSE_MS = 380
+private const val DETAIL_OPEN_MS = 620
+private const val DETAIL_CLOSE_MS = 560
 private val DETAIL_CARD_CORNER = 24.dp
 private val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 
 // 透明度几乎不变的「占时」转场：真正的动画在 DetailHost 里
 private val DetailEnter = fadeIn(tween(DETAIL_OPEN_MS), initialAlpha = 0.999f)
 private val DetailKeepUnder = fadeOut(tween(DETAIL_OPEN_MS + 40), targetAlpha = 0.999f)
-private val DetailPopExit = fadeOut(tween(DETAIL_CLOSE_MS + 40), targetAlpha = 0.999f)
+private val DetailPopExit = fadeOut(tween(DETAIL_CLOSE_MS + 16), targetAlpha = 0.999f)
