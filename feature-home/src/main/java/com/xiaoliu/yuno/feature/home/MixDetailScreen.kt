@@ -1,5 +1,6 @@
 package com.xiaoliu.yuno.feature.home
 
+import com.xiaoliu.yuno.core.ui.transition.detailReveal
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.draw.drawWithContent
@@ -146,6 +147,7 @@ fun MixDetailScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .height(statusTop + 56.dp)
+                                .detailReveal()
                                 .background(
                                     Brush.verticalGradient(
                                         0f to Color.Black.copy(alpha = 0.42f),
@@ -155,6 +157,7 @@ fun MixDetailScreen(
                         )
                         Row(
                             Modifier
+                                .detailReveal()
                                 .statusBarsPadding()
                                 .fillMaxWidth()
                                 .padding(horizontal = 18.dp, vertical = 8.dp),

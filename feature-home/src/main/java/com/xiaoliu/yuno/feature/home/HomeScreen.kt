@@ -1,5 +1,6 @@
 package com.xiaoliu.yuno.feature.home
 
+import com.xiaoliu.yuno.core.ui.transition.ContainerTransformBox
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -262,7 +263,6 @@ fun HomeScreen(
     }
 
     openedMix?.let { mix ->
-        val cornerPx = with(density) { 24.dp.toPx() }
         // 底下的主页随集合页长大轻微压暗，给一点纵深
         Box(
             Modifier
@@ -270,38 +270,19 @@ fun HomeScreen(
                 .graphicsLayer { alpha = hero.value.coerceIn(0f, 1f) }
                 .background(Color.Black.copy(alpha = 0.32f))
         )
-        MixDetailScreen(
-            mix = mix,
-            onBack = { closeMix() },
-            onPlayTrack = { track, queue -> vm.playTrack(track, queue) },
-            onPlayAll = { tracks, shuffle -> vm.playMix(tracks, shuffle) },
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val t = hero.value
-                    val back = 1f - BACK_SCALE * mixBack.value
-                    val src = sourceRect
-                    if (src != null && size.width > 0f) {
-                        // 等比缩放：卡片宽 → 屏宽，左上角从卡片位置移到 (0,0)；返回手势再整体缩一点
-                        val s0 = (src.width / size.width).coerceIn(0.05f, 1f)
-                        val sc = (s0 + (1f - s0) * t) * back
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = sc
-                        scaleY = sc
-                        translationX = src.left * (1f - t) + size.width * (1f - back) / 2f
-                        translationY = src.top * (1f - t) + size.height * (1f - back) / 2f
-                        // 圆角在缩放前的坐标里算：打开时从卡片圆角收到 0，拖返回时再长出来
-                        val visualCorner = cornerPx * (1f - t) + cornerPx * mixBack.value
-                        shape = RoundedCornerShape((visualCorner / sc).coerceAtLeast(0f))
-                        clip = true
-                        alpha = (t / 0.12f).coerceIn(0f, 1f)
-                    } else {
-                        alpha = t.coerceIn(0f, 1f)
-                        scaleX = back
-                        scaleY = back
-                    }
-                }
-        )
+        ContainerTransformBox(
+            origin = sourceRect,
+            progress = { hero.value },
+            backShrink = { mixBack.value }
+        ) {
+            MixDetailScreen(
+                mix = mix,
+                onBack = { closeMix() },
+                onPlayTrack = { track, queue -> vm.playTrack(track, queue) },
+                onPlayAll = { tracks, shuffle -> vm.playMix(tracks, shuffle) },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
     }
 }
