@@ -43,6 +43,9 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    // 3.0.2-r：主页顶栏渐进毛玻璃（与 NowPlaying 顶部同一工艺）
+    implementation(libs.haze)
+    implementation(libs.haze.blur)
     debugImplementation(libs.compose.ui.tooling)
 }
 

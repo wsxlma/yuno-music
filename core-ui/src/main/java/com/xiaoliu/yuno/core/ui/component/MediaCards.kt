@@ -1,5 +1,10 @@
 package com.xiaoliu.yuno.core.ui.component
 
+import com.xiaoliu.yuno.core.ui.transition.LocalCoverHandoff
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,13 +96,20 @@ fun AlbumCard(
     coverSize: Dp = 156.dp,
     subtitleOverride: String? = null
 ) {
+    // 一镜到底：记下封面在根坐标里的矩形，点下时交给宿主（没有宿主就照常点击）
+    val handoff = LocalCoverHandoff.current
+    val coverRect = remember { arrayOf(Rect.Zero) }
     Column(
-        modifier = modifier.clickable(onClick = onClick)
+        modifier = modifier.clickable {
+            handoff?.offer(album.id, coverRect[0], album.artworkUrl)
+            onClick()
+        }
     ) {
         ArtworkImage(
             url = album.artworkUrl,
             modifier = Modifier
                 .size(coverSize)
+                .onGloballyPositioned { coverRect[0] = Rect(it.positionInRoot(), it.size.toSize()) }
                 .shadow(
                     elevation = 14.dp,
                     shape = RoundedCornerShape(24.dp),

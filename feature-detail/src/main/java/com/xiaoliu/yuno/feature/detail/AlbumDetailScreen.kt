@@ -1,5 +1,16 @@
 package com.xiaoliu.yuno.feature.detail
 
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,7 +74,9 @@ fun AlbumDetailScreen(
     onBack: () -> Unit,
     hazeState: dev.chrisbanes.haze.HazeState,
     modifier: Modifier = Modifier,
-    onCoverBounds: ((Rect) -> Unit)? = null
+    onCoverBounds: ((Rect) -> Unit)? = null,
+    /** 一镜到底飞行时为 0：顶部封面由飞行封面代画（绘制阶段读，不重组） */
+    coverAlpha: () -> Float = { 1f }
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val detail = state.detail
@@ -91,7 +104,8 @@ fun AlbumDetailScreen(
                     artworkUrl = detail?.album?.artworkUrl.orEmpty(),
                     theme = theme.background,
                     onBack = onBack,
-                    onCoverBounds = onCoverBounds
+                    onCoverBounds = onCoverBounds,
+                    coverAlpha = coverAlpha
                 )
             }
 
@@ -141,62 +155,99 @@ fun AlbumDetailScreen(
     }
 }
 
+/**
+ * 专辑页顶部（3.0.2-r）。
+ *
+ * 真机反馈：方图塞进「满宽 × 390dp」的 Crop 框，上下被裁；底下另叠一条 190dp 模糊图，
+ * 它自己的上边缘就是那条硬线。现在：
+ *  * 底层：同图放大 + 重模糊，铺满整个顶部（含状态栏），再压一层主题色竖向渐变到纯色；
+ *  * 清晰封面：1:1，避开状态栏往下挪，整张图都在屏幕里；
+ *  * 清晰封面自身用 DstIn 竖向遮罩，底部 30% 渐隐进模糊底 —— 没有任何单独的模糊条。
+ * 上报给一镜到底的是位置 + 尺寸（不用会被列表裁剪的 boundsInRoot）。
+ */
 @Composable
 private fun CollectionHero(
     artworkUrl: String,
     theme: Color,
     onBack: () -> Unit,
-    onCoverBounds: ((Rect) -> Unit)?
+    onCoverBounds: ((Rect) -> Unit)?,
+    coverAlpha: () -> Float = { 1f }
 ) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(438.dp)
-    ) {
-        // 主封面：铺满整宽
-        AsyncImage(
-            model = artworkUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(390.dp)
-                .onGloballyPositioned { onCoverBounds?.invoke(it.boundsInRoot()) }
-        )
-        // 模糊副本只负责把封面底边"化开"到主题色，避免硬切线
-        AsyncImage(
-            model = artworkUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(190.dp)
-                .align(Alignment.BottomCenter)
-                .blur(28.dp)
-        )
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val coverSize = maxWidth
         Box(
             Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.62f to theme.copy(alpha = 0.08f),
-                        0.82f to theme.copy(alpha = 0.82f),
-                        1f to theme
-                    )
-                )
-        )
-        Row(
-            Modifier
-                .statusBarsPadding()
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+                .height(statusTop + coverSize + 48.dp)
+                .clipToBounds()
         ) {
-            GlassCircle(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = Color.White)
+            AsyncImage(
+                model = artworkUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.3f
+                        scaleY = 1.3f
+                    }
+                    .blur(40.dp)
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to theme.copy(alpha = 0.30f),
+                            0.55f to theme.copy(alpha = 0.55f),
+                            0.85f to theme.copy(alpha = 0.92f),
+                            1f to theme
+                        )
+                    )
+            )
+            Box(
+                Modifier
+                    .padding(top = statusTop)
+                    .size(coverSize)
+                    .onGloballyPositioned {
+                        onCoverBounds?.invoke(Rect(it.positionInRoot(), it.size.toSize()))
+                    }
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                        alpha = coverAlpha()
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Black,
+                                0.70f to Color.Black,
+                                1f to Color.Transparent
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+            ) {
+                AsyncImage(
+                    model = artworkUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
-            Spacer(Modifier.size(48.dp))
+            Row(
+                Modifier
+                    .statusBarsPadding()
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                GlassCircle(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = Color.White)
+                }
+                Spacer(Modifier.size(48.dp))
+            }
         }
     }
 }

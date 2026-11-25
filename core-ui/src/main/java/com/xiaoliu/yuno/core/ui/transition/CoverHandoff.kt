@@ -1,0 +1,99 @@
+package com.xiaoliu.yuno.core.ui.transition
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import coil3.compose.AsyncImage
+import kotlin.math.roundToInt
+
+/**
+ * 一镜到底（卡片 → 详情页）的封面交接（3.0.2-r）。
+ *
+ * 卡片被点下时把封面在根坐标里的矩形 [offer] 出来；导航宿主在打开详情页时 [take]。
+ * 用 CompositionLocal 注入，feature 模块之间互不依赖（依赖倒置 + 单向依赖）。
+ * 交接只在点击后很短时间内有效，过期或 key 不对就退化为普通转场。
+ */
+class CoverHandoff {
+    data class Offer(val key: String, val rect: Rect, val url: String, val atMs: Long)
+
+    private var pending: Offer? = null
+
+    fun offer(key: String, rect: Rect, url: String) {
+        if (rect.width < 2f || rect.height < 2f || url.isBlank()) return
+        pending = Offer(key, rect, url, System.currentTimeMillis())
+    }
+
+    fun take(key: String): Offer? {
+        val o = pending ?: return null
+        pending = null
+        if (o.key != key) return null
+        if (System.currentTimeMillis() - o.atMs > VALID_MS) return null
+        return o
+    }
+
+    private companion object {
+        const val VALID_MS = 800L
+    }
+}
+
+/** null = 当前宿主不支持一镜到底，卡片照常点击。 */
+val LocalCoverHandoff = staticCompositionLocalOf<CoverHandoff?> { null }
+
+/**
+ * 飞行中的方形封面。
+ *
+ * 图片按终点边长 [imagePx] 只测量、解码一次；飞行中只改外框位置、尺寸和圆角，
+ * 内部图片用 graphicsLayer 等比缩放 —— Coil 不会每帧重新请求，也不触发重组。
+ */
+@Composable
+fun FlyingSquareCover(
+    url: String,
+    imagePx: Int,
+    rect: () -> Rect,
+    cornerPx: () -> Float,
+    alpha: () -> Float,
+    modifier: Modifier = Modifier
+) {
+    val side = imagePx.coerceAtLeast(1)
+    Box(
+        modifier
+            .layout { measurable, _ ->
+                val r = rect()
+                val w = r.width.roundToInt().coerceAtLeast(1)
+                val h = r.height.roundToInt().coerceAtLeast(1)
+                val placeable = measurable.measure(Constraints.fixed(w, h))
+                layout(w, h) { placeable.place(r.left.roundToInt(), r.top.roundToInt()) }
+            }
+            .graphicsLayer {
+                this.alpha = alpha()
+                shape = RoundedCornerShape(cornerPx().coerceAtLeast(0f))
+                clip = true
+            }
+    ) {
+        AsyncImage(
+            model = url,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .layout { measurable, constraints ->
+                    // 图片自身固定 side×side，外框尺寸由父级决定；超出部分由外层 clip 裁掉
+                    val placeable = measurable.measure(Constraints.fixed(side, side))
+                    layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(0, 0) }
+                }
+                .graphicsLayer {
+                    val r = rect()
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = r.width / side
+                    scaleY = r.height / side
+                }
+        )
+    }
+}
