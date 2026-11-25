@@ -46,7 +46,12 @@ data class ArtworkPalette(
     val light: Color,
     val muted: Color,
     /** 按面积加权的全部色块（面积越大权重越高），供流动背景使用 */
-    val swatches: List<WeightedSwatch> = emptyList()
+    val swatches: List<WeightedSwatch> = emptyList(),
+    /**
+     * 3.0.3-r：封面底部 1/4 的平均色。集合页的底色从封面底边往下接，
+     * 用它做主题种子比「面积最大色块」更贴图（魔杰座：金黑 → 不再取到偏红的高光块）。
+     */
+    val edge: Color = dominant
 ) {
     /** 流动背景用：没有加权色块时回退到旧五个角色色（等权） */
     fun flowingSwatches(): List<WeightedSwatch> =
@@ -136,6 +141,7 @@ private suspend fun extractPalette(
     val result = loader.execute(request) as? SuccessResult
         ?: return@runCatching null
     val bitmap = result.image.toBitmap()
+    val edgeRgb = bottomAverage(bitmap)
     val fb = ArtworkPalette.Fallback
     val p = Palette.from(bitmap).maximumColorCount(24).generate()
 
@@ -203,6 +209,33 @@ private suspend fun extractPalette(
         dark = Color(darkRgb).ensureLuminance(0.03f, 0.28f),
         light = Color(lightRgb).ensureLuminance(0.34f),
         muted = Color(mutedRgb).ensureLuminance(0.10f, 0.55f),
-        swatches = weighted
+        swatches = weighted,
+        edge = edgeRgb?.let { Color(it) } ?: Color(dominantRgb)
     )
 }.getOrNull()
+
+/** 封面底部 1/4 的平均色（隔行隔列采样，160px 缩略图上不到 2k 个点）。 */
+private fun bottomAverage(bitmap: android.graphics.Bitmap): Int? {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) return null
+    var r = 0L
+    var g = 0L
+    var b = 0L
+    var n = 0L
+    var y = (h * 3) / 4
+    while (y < h) {
+        var x = 0
+        while (x < w) {
+            val c = bitmap.getPixel(x, y)
+            r += (c shr 16) and 0xFF
+            g += (c shr 8) and 0xFF
+            b += c and 0xFF
+            n++
+            x += 2
+        }
+        y += 2
+    }
+    if (n == 0L) return null
+    return (0xFF shl 24) or ((r / n).toInt() shl 16) or ((g / n).toInt() shl 8) or (b / n).toInt()
+}

@@ -158,8 +158,7 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
     val cardCornerPx = with(density) { 24.dp.toPx() }
 
     // 专辑页顶部封面的默认位置：满宽方图，紧贴状态栏下方（与 CollectionHero 同一版式）
-    fun albumDefaultTarget(): Rect =
-        Rect(0f, statusBarTopPx.toFloat(), screenWidthPx, statusBarTopPx + screenWidthPx)
+    fun albumDefaultTarget(): Rect = Rect(0f, 0f, screenWidthPx, screenWidthPx)
 
     fun albumFlightActive(): Boolean =
         albumFlightSpec != null &&
@@ -532,10 +531,9 @@ private fun MainShell(
                 exitTransition = { fadeOut(tween(150)) },
                 popEnterTransition = { fadeIn(tween(200)) },
                 popExitTransition = { fadeOut(tween(150)) },
-                // 三 Tab 页面统一避让状态栏（haze 采样层仍全屏，玻璃效果不受影响）
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
+                // 3.0.3-r 沉浸式：不再统一避让状态栏（那就是状态栏下那条大黑边的来源）。
+                // 内容画到屏幕最顶，各页自己把标题/按钮让到状态栏下方。
+                modifier = Modifier.fillMaxSize()
             ) {
                 composable(BottomTab.HOME.route) {
                     val vm: HomeViewModel = viewModel(factory = graph.viewModelFactory)

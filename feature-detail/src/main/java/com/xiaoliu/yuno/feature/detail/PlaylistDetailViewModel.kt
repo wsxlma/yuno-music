@@ -56,15 +56,17 @@ class PlaylistDetailViewModel(
                             loading = false,
                             detail = d ?: it.detail,
                             error = if (d == null && it.detail == null)
-                                "歌单加载失败（id=$playlistId）" else null
+                                "歌单暂时打不开，稍后再试" else null
                         )
                     }
                 }
                 .onFailure { e ->
+                    // 原始响应只进日志，不再把 JSON 直接打在页面上
+                    android.util.Log.w("PlaylistDetail", "load $playlistId failed", e)
                     _state.update {
                         it.copy(
                             loading = false,
-                            error = if (it.detail == null) (e.message ?: "加载失败") else null
+                            error = if (it.detail == null) "歌单暂时打不开，稍后再试" else null
                         )
                     }
                 }

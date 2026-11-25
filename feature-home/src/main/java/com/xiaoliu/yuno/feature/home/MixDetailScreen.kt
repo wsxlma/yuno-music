@@ -61,9 +61,9 @@ fun MixDetailScreen(
     onHeroBounds: (androidx.compose.ui.geometry.Rect) -> Unit = {}
 ) {
     val palette = rememberArtworkPalette(mix.artworkUrl)
-    val theme = com.xiaoliu.yuno.core.ui.theme.ArtworkTheme.from(palette.dominant)
+    val theme = com.xiaoliu.yuno.core.ui.theme.ArtworkTheme.from(palette.edge)
 
-    com.xiaoliu.yuno.core.ui.theme.ProvideArtworkTheme(palette.dominant) {
+    com.xiaoliu.yuno.core.ui.theme.ProvideArtworkTheme(palette.edge) {
     Box(
         modifier
             .fillMaxSize()

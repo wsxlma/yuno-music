@@ -19,6 +19,25 @@ internal object SpreadLight {
     /** 光头前方软边宽度（字宽比例）。 */
     const val EDGE = 0.18f
 
+    /**
+     * 行级亮度三档（3.0.3-r，对照 Apple Music）：
+     *   唱到的字 1.0 / 当前句未唱字 [CURRENT_DIM] / 其他句 [OTHER_DIM]。
+     * 旧版把整行透明度（focus 480ms 淡入）乘在亮字上 → 句首短字先灰后突然变白。
+     */
+    const val CURRENT_DIM = 0.40f
+    const val OTHER_DIM = 0.18f
+
+    /** 当前句提前亮起的提前量：第一个字开唱时整行已经就位。 */
+    const val LEAD_MS = 250L
+
+    /** 唱到部分的不透明度：本句是当前句时恒为 1，绝不跟着行淡入；成过去时随 focus 暗回去。 */
+    fun litAlpha(isCurrent: Boolean, focus: Float): Float =
+        if (isCurrent) 1f else OTHER_DIM + (1f - OTHER_DIM) * focus.coerceIn(0f, 1f)
+
+    /** 未唱暗底的不透明度：在「其他句」与「当前句」两档之间连续过渡。 */
+    fun dimAlpha(focus: Float): Float =
+        OTHER_DIM + (CURRENT_DIM - OTHER_DIM) * focus.coerceIn(0f, 1f)
+
     /** 放大最短时长：字比它短时，放大按它走，避免一下弹大。 */
     const val GROW_MIN_MS = 320L
 
