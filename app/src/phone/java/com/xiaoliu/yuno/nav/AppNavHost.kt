@@ -189,9 +189,11 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
         if (detailClosing) return
         detailClosing = true
         rootNav.popBackStack()
+        // 源卡片**立刻**显出来：它一直被详情页盖着，不存在"提前露馅"，
+        // 反而能保证落回那一帧底下就是卡片本身（不留渐变残影）
+        coverHandoff.hiddenKey = null
         scope.launch {
             detailP.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = LinearEasing))
-            coverHandoff.hiddenKey = null
             detailClosing = false
         }
     }
