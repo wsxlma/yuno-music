@@ -4,6 +4,7 @@ import com.xiaoliu.yuno.core.ui.transition.HeroBackdropImage
 import com.xiaoliu.yuno.core.ui.transition.LocalDetailReveal
 import com.xiaoliu.yuno.core.ui.transition.detailReveal
 import coil3.compose.AsyncImage
+import coil3.compose.rememberAsyncImagePainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -172,10 +173,17 @@ private fun PldHero(
     val detailMask = LocalDetailReveal.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val coverSize = maxWidth
+        // 3.0.9-r：封面按图片真实长宽比铺开，不再固定 1:1（竖版封面会被裁掉上下）
+        val probe = rememberAsyncImagePainter(artworkUrl)
+        val intrinsic = probe.intrinsicSize
+        val aspect = if (intrinsic.width > 0f && intrinsic.height > 0f) {
+            intrinsic.width / intrinsic.height
+        } else 1f
+        val coverHeight = coverSize / aspect.coerceIn(0.72f, 1f)
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(coverSize + 48.dp)
+                .height(coverHeight + 48.dp)
                 .clipToBounds()
         ) {
             HeroBackdropImage(artworkUrl, Modifier.fillMaxSize())
@@ -193,7 +201,8 @@ private fun PldHero(
             )
             Box(
                 Modifier
-                    .size(coverSize)
+                    .fillMaxWidth()
+                    .height(coverHeight)
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         drawContent()

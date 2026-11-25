@@ -1,6 +1,15 @@
 package com.xiaoliu.yuno.feature.home
 
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.Canvas
+import kotlin.math.cos
+import kotlin.math.sin
+import com.xiaoliu.yuno.core.ui.component.ArtworkPalette
+import com.xiaoliu.yuno.core.ui.component.boostSaturation
 import com.xiaoliu.yuno.core.ui.transition.ContainerTransformBox
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.animation.core.CubicBezierEasing
@@ -88,7 +97,6 @@ import com.xiaoliu.yuno.core.model.Playlist
 import com.xiaoliu.yuno.core.ui.component.AlbumCard
 import com.xiaoliu.yuno.core.ui.component.ArtworkImage
 import com.xiaoliu.yuno.core.ui.component.CollapsingHeader
-import com.xiaoliu.yuno.core.ui.component.FlowingPaletteBackground
 import com.xiaoliu.yuno.core.ui.component.rememberMergedPalette
 import com.xiaoliu.yuno.core.ui.component.GlassChip
 import com.xiaoliu.yuno.core.ui.component.GlassSurface
@@ -383,6 +391,55 @@ private fun MixCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) {
     }
 }
 
+/**
+ * 「最近七天最常听」的流动底：三团取色的径向光缓慢漂移。
+ *
+ * 3.0.9-r：上一版套的是歌词页那套面积加权 + 18dp 高斯模糊，
+ * 三张封面的颜色平均成一锅灰、糊得看不出颜色。现在：
+ *  * 每张封面各出一个代表色（见 rememberMergedPalette），不做平均；
+ *  * 不挂高斯模糊，用径向渐变的自然柔边；
+ *  * 只有一条无限过渡（7 秒一轮），每帧三次径向填充。
+ */
+@Composable
+private fun WeeklyFlowBackdrop(palette: ArtworkPalette, modifier: Modifier = Modifier) {
+    val colors = remember(palette) {
+        val list = palette.swatches.map { it.color.boostSaturation(1.25f, 1.05f) }
+        if (list.size >= 3) list.take(3) else list + List(3 - list.size) { palette.dominant }
+    }
+    val transition = rememberInfiniteTransition(label = "weeklyFlow")
+    val t by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(7000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "weeklyFlowT"
+    )
+    Canvas(modifier) {
+        drawRect(Color.Black)
+        val w = size.width
+        val h = size.height
+        val twoPi = (2.0 * Math.PI).toFloat()
+        colors.forEachIndexed { i, c ->
+            val phase = i * 2.0944f
+            val cx = w * (0.32f + 0.30f * sin(twoPi * t + phase).toFloat())
+            val cy = h * (0.50f + 0.42f * cos(twoPi * (t * 0.73f) + phase * 1.3f).toFloat())
+            val r = maxOf(w, h) * (0.62f + 0.10f * i)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to c.copy(alpha = 0.92f),
+                    0.45f to c.copy(alpha = 0.55f),
+                    1f to Color.Transparent,
+                    center = Offset(cx, cy),
+                    radius = r
+                ),
+                radius = r,
+                center = Offset(cx, cy)
+            )
+        }
+        // 压一层很薄的暗，保证白字可读
+        drawRect(Color.Black.copy(alpha = 0.18f))
+    }
+}
+
 /** 最近七天最常听：绿色主题卡，圆形头像 + 类似艺人文案。 */
 @Composable
 private fun WeeklyListenCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) {
@@ -405,22 +462,17 @@ private fun WeeklyListenCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) 
                 .clip(RoundedCornerShape(24.dp))
                 .clickable { onMixClick(mix, bounds) }
         ) {
-            // 流动颜料底（复用歌词页那套面积加权背景，卡小、色团少，开销很低）
-            FlowingPaletteBackground(
-                palette = palette,
-                modifier = Modifier.fillMaxSize(),
-                speedFactor = 0.55f,
-                scrimAlpha = 0.18f,
-                blurRadius = 18.dp
-            )
-            // 右侧三枚圆形封面，部分出血，模仿 Cirro 的拼贴感
+            // 流动底：三团取色缓慢漂移的径向光（不用高斯模糊，小卡上开销可以忽略）
+            WeeklyFlowBackdrop(palette, Modifier.fillMaxSize())
+            // 右侧三枚圆形封面，部分出血，模仿 Cirro 的拼贴感。
+            // ⚠️ 圆心按坐标算过：彼此至少留 8dp 间隙，不再叠在一起。
             AsyncImage(
                 model = artUrls.getOrNull(0) ?: mix.artworkUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .offset(x = 34.dp, y = (-28).dp)
+                    .offset(x = 34.dp, y = (-26).dp)
                     .size(112.dp)
                     .clip(CircleShape)
             )
@@ -430,7 +482,7 @@ private fun WeeklyListenCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) 
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .offset(x = (-84).dp, y = 40.dp)
+                    .offset(x = (-84).dp, y = 44.dp)
                     .size(84.dp)
                     .clip(CircleShape)
             )
@@ -440,7 +492,7 @@ private fun WeeklyListenCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) 
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .offset(x = (-30).dp, y = (-52).dp)
+                    .offset(x = (-117).dp, y = (-44).dp)
                     .size(58.dp)
                     .clip(CircleShape)
             )

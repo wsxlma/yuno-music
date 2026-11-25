@@ -1,6 +1,7 @@
 package com.xiaoliu.yuno.nav
 
 import com.xiaoliu.yuno.core.ui.transition.ContainerTransform
+import com.xiaoliu.yuno.core.ui.transition.PlayerSheet
 import com.xiaoliu.yuno.core.ui.transition.windowShape
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.core.LinearEasing
@@ -343,15 +344,14 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
             //   scaleX 从 0.95 起、scaleY 从 0.08 起，整页被压扁再抻开。
             // 现在只做两件事：① 等比缩放（只跟宽度，0.95→1）；② 一扇从迷你胶囊
             //   长到全屏的圆角窗（clip），内容只在窗里露出来。没有拉伸、没有形变。
-            val s0 = (startWidth / screenWidthPx).coerceIn(0.2f, 1f)
-            val sc = s0 + (1f - s0) * p
-            val win = Rect(
-                startLeft * (1f - p),
-                startTop * (1f - p),
-                startLeft + startWidth + (screenWidthPx - startLeft - startWidth) * p,
-                startTop + startHeight + (screenHeightPx - startTop - startHeight) * p
-            )
-            val cornerPx = with(density) { 26.dp.toPx() } * (1f - p * p * (3f - 2f * p))
+            // ⚠️ 方向：p = 1 是**收起**（嵌回迷你胶囊），p = 0 才是全屏。
+            //    上一版把两个端点写反了 → 展开时窗口越缩越小、页面往下退，最后整页不见了。
+            val capsule = Rect(startLeft, startTop, startLeft + startWidth, startTop + startHeight)
+            val sc = PlayerSheet.scale(startWidth, screenWidthPx, p)
+            val win = PlayerSheet.window(capsule, p, screenWidthPx, screenHeightPx)
+            val (dx, dy) = PlayerSheet.offset(capsule, p)
+            // 圆角常驻：收起时正好是胶囊的 26dp，展开后仍是 26dp
+            val cornerPx = with(density) { 26.dp.toPx() }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -367,8 +367,8 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                             transformOrigin = TransformOrigin(0f, 0f)
                             scaleX = sc
                             scaleY = sc
-                            translationX = startLeft * (1f - p)
-                            translationY = startTop * (1f - p)
+                            translationX = dx
+                            translationY = dy
                         }
                 ) {
                     FullPlayerScreen(
