@@ -133,4 +133,55 @@ class LyricsTimeline(val lines: List<LyricLine>) {
         }
         return false
     }
+
+    /**
+     * 3.0.7-r 等待球时间窗（全部只看播放位置，不看墙钟）。
+     *   · 前奏：0 → 第一句起点；第一句起点 ≥ [INTRO_MIN_MS] 才算（太短的前奏出球会一闪而过）
+     *   · 间奏：上一句末字结束 → 下一句起点，间隔 ≥ [INTERLUDE_MIN_MS] 才算
+     * 按时间顺序返回，结果只依赖歌词本身，可以缓存。
+     */
+    val gaps: List<LyricGap> by lazy {
+        val out = ArrayList<LyricGap>()
+        if (sorted.isEmpty()) return@lazy out
+        val first = sorted[0].startMs
+        if (first >= INTRO_MIN_MS) out += LyricGap(0L, first, 0)
+        for (i in 0 until sorted.size - 1) {
+            val end = rawLineEndMs(i)
+            val nextStart = sorted[i + 1].startMs
+            if (nextStart - end >= INTERLUDE_MIN_MS) out += LyricGap(end, nextStart, i + 1)
+        }
+        out
+    }
+
+    /** positionMs 所在的空档；不在空档里返回 null。区间左闭右开：开唱那一刻已不算空档。 */
+    fun gapAt(positionMs: Long): LyricGap? {
+        val g = gaps
+        var lo = 0
+        var hi = g.size - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val it = g[mid]
+            when {
+                positionMs < it.startMs -> hi = mid - 1
+                positionMs >= it.endMs -> lo = mid + 1
+                else -> return it
+            }
+        }
+        return null
+    }
+
+    companion object {
+        /** 前奏短于这个值不出等待球 */
+        const val INTRO_MIN_MS = 1_000L
+        /** 间奏短于这个值不出等待球 */
+        const val INTERLUDE_MIN_MS = 5_000L
+    }
+}
+
+/**
+ * 一段歌词空档（前奏 / 间奏）。
+ * @param nextLine 空档结束时开唱的那一句在 [LyricsTimeline.allLines] 里的下标
+ */
+data class LyricGap(val startMs: Long, val endMs: Long, val nextLine: Int) {
+    val durationMs: Long get() = (endMs - startMs).coerceAtLeast(1L)
 }

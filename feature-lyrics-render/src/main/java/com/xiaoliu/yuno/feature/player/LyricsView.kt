@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -27,14 +29,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -42,12 +48,14 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -56,11 +64,14 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.os.Build
+import com.xiaoliu.yuno.core.model.LyricGap
 import com.xiaoliu.yuno.core.model.LyricLine
 import com.xiaoliu.yuno.core.model.LyricsTimeline
 import com.xiaoliu.yuno.core.ui.component.LyricFont
-import com.xiaoliu.yuno.feature.lyrics.render.LyricWaitingDots
+import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
 
 // ============================================================================
@@ -107,17 +118,6 @@ internal const val CHAR_SCALE = 1.036f
 /** 长按进浮动歌词的判定时长（真机反馈：系统默认 ~500ms 太短易误触） */
 private const val LONG_PRESS_MS = 700L
 
-/**
- * 「等待球」在 LazyList 里占掉的下标数。
- *
- * 它永远是列表第 0 项（内容按条件塌陷/展开，但**占位常驻**），
- * 所以歌词行 i 在 LazyList 里是 i + DOTS_SLOT。滚动目标必须做这个换算，
- * 否则永远差一行 —— 真机 Beta10 的「当前句跑到第三行」就是这么来的。
- */
-private const val DOTS_SLOT = 1
-
-/** 等待球行高（dp）—— 与 LyricWaitingDots 内部保持一致，位置计算要用 */
-private const val DOTS_ROW_DP = 52f
 /** 放大后字间最小留白（px） */
 private const val CHAR_GAP = 12f
 
@@ -153,6 +153,41 @@ private fun wrappedLineHeight(fontScale: Float): TextUnit {
     val oldGap = oldLineHeight - fs
     return (fs + oldGap * 0.6f).sp
 }
+
+/*
+ * 3.0.7-r 统一排版：静态 / 逐字 / 行级三种行用**同一套**字重、字距、行高、宽度。
+ * 旧版三套参数各不相同（Light/Medium、0.51/2.046sp、100%/92%），每句开唱那一帧
+ * 都从静态行切成逐字行 → 整句重排、字往右跳，最右边的字被挤出去切掉。
+ */
+private const val LINE_WIDTH_FRACTION = 0.86f
+private val LYRIC_LETTER_SPACING = 1.02.sp
+private val LYRIC_WEIGHT = FontWeight.SemiBold
+
+/** 唱到的字上浮量（字号比例）：随字自己的进度 smoothstep 浮起，只位移不放大 */
+private const val CHAR_RISE_EM = 0.08f
+
+/** 景深：离锚点行越远越暗、越虚；DEPTH_ROWS 行以外封顶 */
+private const val DEPTH_ROWS = 4
+private const val DEPTH_DIM = 0.45f
+private val DEPTH_BLUR = 4.4.dp
+
+/** 等待球用的「·」：中文字体里偏小，单独放大；三颗中心间距按字号比例 */
+private const val DOT_FONT_SCALE = 1.2f
+private const val DOT_STEP_EM = 0.55f
+
+private fun lyricTextStyle(
+    family: FontFamily?,
+    fontScale: Float = 1f,
+    fontStyle: FontStyle = FontStyle.Normal
+) = TextStyle(
+    color = Color.White,
+    fontSize = LyricFontSize * fontScale,
+    lineHeight = wrappedLineHeight(fontScale),
+    fontWeight = LYRIC_WEIGHT,
+    fontStyle = fontStyle,
+    letterSpacing = (LYRIC_LETTER_SPACING.value * fontScale).sp,
+    fontFamily = family
+)
 
 // ============================================================================
 // 字级模型 —— bug1 的根治点
@@ -252,37 +287,36 @@ fun LyricsView(
     val currentIndex by remember(timeline) {
         derivedStateOf { timeline.indexOfLineAt(positionMs.value) }
     }
-    // 3.0.3-r：下一句提前 LEAD_MS 亮起（暗底升到当前句档），第一个字开唱时整行已就位。
-    // derivedStateOf 只在下标变化时通知，不会每帧重组整列。
-    val leadIndex by remember(timeline) {
-        derivedStateOf { timeline.indexOfLineAt(positionMs.value + SpreadLight.LEAD_MS) }
+    // 3.0.7-r：等待球是列表里真正的一行（插在它等的那一句前面），时间窗只看播放位置。
+    // derivedStateOf 只在进出空档时通知，不会每帧重组整列。
+    val activeGap by remember(timeline) {
+        derivedStateOf { timeline.gapAt(positionMs.value) }
     }
-    val timeGap by remember(timeline) {
-        derivedStateOf { timeline.isInGap(positionMs.value) }
-    }
-    // 等待球判据（Beta2 放宽）：只要还没到第一句就该显示等待球，
-    // 不再要求"前奏 > 800ms" —— 否则短前奏的歌根本不出球。
-    //
-    // ⚠️ 必须走 derivedStateOf（Beta4 根治）：
-    //    旧法在 LyricsView **顶层**读 positionMs.value，导致整个 LazyColumn
-    //    每 50ms 全量重组 → 等待球的 LaunchedEffect(Unit) 每帧被重挂 →
-    //    tMs 永远停在 0 → **点永远全透明**（行在、占位在，但看不见）。
-    //    derivedStateOf 让它只在「布尔翻转」时通知，重组次数从每秒 20 次降到 2 次。
-    val beforeFirstLine by remember(timeline) {
-        derivedStateOf {
-            val first = lines.firstOrNull()
-            first != null && positionMs.value < first.startMs
+    val rows = remember(timeline) { buildLyricRows(lines.size, timeline.gaps) }
+    val lineRow = remember(rows) {
+        IntArray(lines.size).also { arr ->
+            rows.forEachIndexed { r, row -> if (row is LyricRow.Line) arr[row.index] = r }
         }
     }
-    val waitingForLyrics = timeGap || waitForLyrics || beforeFirstLine
+    // 滚动 / 景深的锚点行：空档里是等待球那一行，否则是当前句
+    val targetRow by remember(rows) {
+        derivedStateOf {
+            val g = activeGap
+            when {
+                g != null -> rows.indexOfFirst { it is LyricRow.Dots && it.gap == g }.coerceAtLeast(0)
+                currentIndex < 0 -> lineRow.firstOrNull() ?: 0
+                else -> lineRow.getOrElse(currentIndex) { 0 }
+            }
+        }
+    }
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    val motion = remember { LineMotionState() }
 
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val anchorPx = with(density) {
             if (topInsetPx > 0f) {
                 // ⚠️ 锚点必须用**和行渲染同一套行高**（wrappedLineHeight）。
-                //    Beta7 我改了行高却没改这里，锚点假设的行比实际高 →
-                //    当前行顶不到锚点、上面留一大片空白、要到第三句才滚。
                 val lineH = with(density) { wrappedLineHeight(1f).toDp() }
                 val lineBox = lineH + LyricLineSpacing * 2
                 val peek = lineBox * peekFraction.coerceIn(0f, 1f)
@@ -292,19 +326,35 @@ fun LyricsView(
             }
         }.toInt()
         val topPad = with(density) { anchorPx.toFloat().toDp() }
-        val topPadPx = anchorPx.toFloat()
         val bottomPad = with(density) { maxHeight * 0.52f }
 
-        // 等待球**不进列表**（真机 Beta14 根治）：
-        //   旧法把它当列表项插进歌词行里 → 跑到某句文字后面（"重複沉默 ●●●"）。
-        //   现在它只是**标题栏与第一句之间那片空白里的覆盖层**，
-        //   与歌词列表完全无关，绝不会挤进句子里，也不影响任何下标。
-        //
-        // 滚动目标因此回到最简：歌词行 i 就是 LazyList 的第 i 项。
-        val scrollTarget = if (currentIndex < 0) 0 else currentIndex
-        LaunchedEffect(scrollTarget, scrollPaused, topPad) {
-            if (scrollPaused || lines.isEmpty()) return@LaunchedEffect
-            runCatching { listState.animateScrollToItem(scrollTarget, 0) }
+        // 3.0.7-r 弹簧换句（见 LineMotion）：换句那一帧列表直接跳到位，
+        // 每一行先补回跳动距离（视觉上还在原地），再按弹簧回 0；越往下起步越晚、越拖。
+        LaunchedEffect(targetRow, scrollPaused, topPad) {
+            if (scrollPaused || rows.isEmpty()) {
+                motion.clear()
+                return@LaunchedEffect
+            }
+            if (dragged) return@LaunchedEffect
+            val info = listState.layoutInfo
+            val viewport = info.viewportSize.height
+            val before = info.visibleItemsInfo.firstOrNull { it.index == targetRow }?.offset
+            val springy = before != null && before != 0 && viewport > 0 && abs(before) <= viewport
+            val kick = if (springy) LineMotionState.Kick(before!!.toFloat(), targetRow) else null
+            // 先挂上位移再滚动：同一帧生效，不会闪一下新位置
+            kick?.let { motion.add(it) }
+            runCatching { listState.scrollToItem(targetRow, 0) }
+            if (kick == null) return@LaunchedEffect
+            var corrected = false
+            while (motion.isActive()) {
+                withFrameNanos { t -> motion.tick(t) }
+                if (!corrected) {
+                    corrected = true
+                    // 用真实落点修正估计（等待球行高变化时 after 不一定是 0）
+                    listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetRow }
+                        ?.let { kick.delta = (before!! - it.offset).toFloat() }
+                }
+            }
         }
 
         val lift = easeOutCubic(((focusProgress - 0.26f) / 0.74f).coerceIn(0f, 1f))
@@ -320,121 +370,251 @@ fun LyricsView(
                 },
             contentPadding = PaddingValues(top = topPad, bottom = bottomPad)
         ) {
-            // ── 歌词行 ────────────────────────────────────────────────
-            itemsIndexed(lines, key = { index, _ -> index }) { index, line ->
-                val isCurrent = index == currentIndex
-                val isLit = isCurrent || index == leadIndex
-                val wasLineCurrent = index <= currentIndex || index == leadIndex
-                val focus by animateFloatAsState(
-                    targetValue = if (isLit) 1f else 0f,
-                    animationSpec = tween(480, easing = FastOutSlowInEasing),
-                    label = "lineFocus"
+            itemsIndexed(rows, key = { _, row -> row.key }) { rowIndex, row ->
+                // 景深：离锚点行越远越暗越虚（第 2 行起），跟着换句一起过渡；手指拖动时全部清晰
+                val distance = abs(rowIndex - targetRow)
+                val depth by animateFloatAsState(
+                    targetValue = if (dragged) 0f else distance.coerceAtMost(DEPTH_ROWS).toFloat(),
+                    animationSpec = tween(420, easing = FastOutSlowInEasing),
+                    label = "depth"
                 )
-                // 「花开不谢」的缩回系数（真机 Beta9 精确定义）：
-                //   ① 字唱完 → 放大到 CHAR_SCALE
-                //   ② **只要这一句还在播**（isCurrent）→ 保持放大，绝不缩回
-                //   ③ 这一句成为过去时（换到下一句、开始滚上去）→ 随滚动**一起**缩回 1.0
-                // 关键：触发条件是「本句不再是当前句」，不是字自身的进度。
-                // 与 focus（透明度）分开建模，避免"字一放大就缩回去"的误伤。
-                val lineZoom by animateFloatAsState(
-                    targetValue = if (isCurrent) 1f else 0f,
-                    animationSpec = tween(480, easing = FastOutSlowInEasing),
-                    label = "lineZoom"
-                )
-                var rowRect by remember { mutableStateOf(Rect.Zero) }
-                val rowModifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = LyricLineSpacing)
-                    .onGloballyPositioned { rowRect = it.boundsInRoot() }
-                    .then(
-                        if (onLineClick != null || onLineLongPress != null) {
-                            // Beta4 手势修正：既要**足够久**（真机反馈 detectTapGestures 的
-                            // ~500ms 太短、容易误触），又要**容忍轻微滑动**（Beta2 之前
-                            // waitForUpOrCancellation 一动就取消 → 很难触发）。
-                            // 所以自写：700ms 计时 + 2.5 倍滑动容差，两者都要。
-                            Modifier
-                                .clip(RoundedCornerShape(18.dp))
-                                .pointerInput(line) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        val id = down.id
-                                        // 超时 → 长按；提前抬手/滑出容差 → 单击
-                                        val longPressed = withTimeoutOrNull(LONG_PRESS_MS) {
-                                            var held = true
-                                            while (held) {
-                                                val ev = awaitPointerEvent()
-                                                val ch = ev.changes.firstOrNull { it.id == id }
-                                                if (ch == null || !ch.pressed) {
-                                                    held = false
-                                                } else {
-                                                    val moved = (ch.position - down.position).getDistance()
-                                                    if (moved > viewConfiguration.touchSlop * 2.5f) {
-                                                        held = false   // 算滑动，放弃长按
+                val depthModifier = Modifier.graphicsLayer {
+                    translationY = motion.offsetFor(rowIndex)
+                    val far = ((depth - 1f) / (DEPTH_ROWS - 1)).coerceIn(0f, 1f)
+                    alpha = 1f - DEPTH_DIM * far
+                    val blur = DEPTH_BLUR.toPx() * far
+                    renderEffect =
+                        if (blur > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            BlurEffect(blur, blur, TileMode.Decal)
+                        } else null
+                }
+
+                when (row) {
+                    is LyricRow.Dots -> WaitingDotsRow(
+                        gap = row.gap,
+                        active = activeGap == row.gap,
+                        positionMs = positionMs,
+                        modifier = depthModifier.padding(horizontal = 24.dp)
+                    )
+
+                    is LyricRow.Line -> {
+                        val index = row.index
+                        val line = lines[index]
+                        // 空档里上一句已成过去时（暗回去），锚点交给等待球
+                        val isCurrent = index == currentIndex && activeGap == null
+                        val wasLineCurrent = index <= currentIndex
+                        // 先到位再亮：亮起晚 LIGHT_DELAY_MS（照 Apple 录屏的顺序），暗回去不延迟
+                        val focus by animateFloatAsState(
+                            targetValue = if (isCurrent) 1f else 0f,
+                            animationSpec = tween(
+                                durationMillis = 480,
+                                delayMillis = if (isCurrent) LineMotion.LIGHT_DELAY_MS else 0,
+                                easing = FastOutSlowInEasing
+                            ),
+                            label = "lineFocus"
+                        )
+                        // 「花开不谢」：本句还在播就保持浮起，成过去时随滚动落回
+                        val lineZoom by animateFloatAsState(
+                            targetValue = if (isCurrent) 1f else 0f,
+                            animationSpec = tween(480, easing = FastOutSlowInEasing),
+                            label = "lineZoom"
+                        )
+                        var rowRect by remember { mutableStateOf(Rect.Zero) }
+                        val rowModifier = depthModifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = LyricLineSpacing)
+                            .onGloballyPositioned { rowRect = it.boundsInRoot() }
+                            .then(
+                                if (onLineClick != null || onLineLongPress != null) {
+                                    // 700ms 计时 + 2.5 倍滑动容差。3.0.7-r 去掉整行 clip：它会切掉浮起/放大的字。
+                                    Modifier.pointerInput(line) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            val id = down.id
+                                            val longPressed = withTimeoutOrNull(LONG_PRESS_MS) {
+                                                var held = true
+                                                while (held) {
+                                                    val ev = awaitPointerEvent()
+                                                    val ch = ev.changes.firstOrNull { it.id == id }
+                                                    if (ch == null || !ch.pressed) {
+                                                        held = false
+                                                    } else {
+                                                        val moved = (ch.position - down.position).getDistance()
+                                                        if (moved > viewConfiguration.touchSlop * 2.5f) {
+                                                            held = false
+                                                        }
                                                     }
                                                 }
-                                            }
-                                            false
-                                        } == true
+                                                false
+                                            } == true
 
-                                        if (longPressed) {
-                                            onLineLongPress?.invoke(
-                                                line, rowRect.topLeft + down.position, rowRect
-                                            )
-                                        } else {
-                                            onLineClick?.invoke(line)
+                                            if (longPressed) {
+                                                onLineLongPress?.invoke(
+                                                    line, rowRect.topLeft + down.position, rowRect
+                                                )
+                                            } else {
+                                                onLineClick?.invoke(line)
+                                            }
                                         }
                                     }
-                                }
-                        } else Modifier
-                    )
+                                } else Modifier
+                            )
 
-                when {
-                    line.isBackground -> StaticLyricLine(
-                        text = line.plainText, modifier = rowModifier,
-                        alpha = BG_VOCAL_ALPHA, fontScale = BG_FONT_SCALE,
-                        fontStyle = FontStyle.Italic, focus = focus
-                    )
+                        when {
+                            line.isBackground -> StaticLyricLine(
+                                text = line.plainText, modifier = rowModifier,
+                                alpha = BG_VOCAL_ALPHA, fontScale = BG_FONT_SCALE,
+                                fontStyle = FontStyle.Italic, focus = focus
+                            )
 
-                    line.isLineLevel -> SyncedLine(
-                        line = line, timeline = timeline, lineIndex = index,
-                        wasLineCurrent = wasLineCurrent, focus = focus,
-                        lineZoom = lineZoom,
-                        positionMs = positionMs, modifier = rowModifier
-                    )
+                            line.isLineLevel -> SyncedLine(
+                                line = line, timeline = timeline, lineIndex = index,
+                                wasLineCurrent = wasLineCurrent, focus = focus,
+                                lineZoom = lineZoom,
+                                positionMs = positionMs, modifier = rowModifier
+                            )
 
-                    else -> KaraokeLine(
-                        line = line, timeline = timeline,
-                        wasLineCurrent = wasLineCurrent, isLit = isLit, focus = focus,
-                        lineZoom = lineZoom,
-                        positionMs = positionMs, modifier = rowModifier
-                    )
+                            else -> KaraokeLine(
+                                line = line, timeline = timeline,
+                                wasLineCurrent = wasLineCurrent, isLit = isCurrent, focus = focus,
+                                lineZoom = lineZoom,
+                                positionMs = positionMs, modifier = rowModifier
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+}
 
-        // ── 等待球：**标题栏与歌词之间的空白区覆盖层**（真机 Beta14）────────
-        // 它不是列表项，所以永远不会挤进句子里、不影响任何行下标。
-        // 位置：球心落在「标题栏 → 第一句歌词」这段距离 X 的 13/20 处
-        //（= 正中间再稍微偏下一点）。
-        if (waitingForLyrics && lines.isNotEmpty()) {
-            val gapX = (topPadPx - topInsetPx).coerceAtLeast(1f)
-            val dotsCenterY = topInsetPx + gapX * 13f / 20f
-            val halfRow = DOTS_ROW_DP * density.density / 2f
-            // 真机（2026-10-26）：逐颗渐亮要**铺满整个空档**，不许 1 秒内三颗全亮。
-            // 时间窗 =「下一句开始 - 当前」，空档切换时重算一次，动画播放期间不重算
-            //（记住 remember 只在 key 变化时重算，positionMs 的读取只是取值不算订阅）。
-            val dotsSpanMs = remember(lines, waitingForLyrics) {
-                val now = positionMs.value
-                val next = lines.firstOrNull { it.startMs > now }?.startMs
-                    ?: (now + 6000L)
-                (next - now).coerceIn(3000L, 60_000L)
+// ============================================================================
+// 列表行模型：歌词行 + 等待球行
+// ============================================================================
+
+private sealed interface LyricRow {
+    val key: String
+
+    data class Line(val index: Int) : LyricRow {
+        override val key: String get() = "l$index"
+    }
+
+    data class Dots(val gap: LyricGap) : LyricRow {
+        override val key: String get() = "g${gap.nextLine}"
+    }
+}
+
+/** 等待球插在它要等的那一句前面（前奏 → 第 0 句前，间奏 → 下一句前） */
+private fun buildLyricRows(lineCount: Int, gaps: List<LyricGap>): List<LyricRow> {
+    val byNext = gaps.associateBy { it.nextLine }
+    val out = ArrayList<LyricRow>(lineCount + gaps.size)
+    for (i in 0 until lineCount) {
+        byNext[i]?.let { out += LyricRow.Dots(it) }
+        out += LyricRow.Line(i)
+    }
+    return out
+}
+
+/**
+ * 换句弹簧的运行时：一串「踢」（每次换句一个），每行的位移 = 所有未静止的踢之和。
+ * 只有 [nowNs] 是快照状态 —— 每帧只让 graphicsLayer 重放，不重组。
+ */
+private class LineMotionState {
+    class Kick(var delta: Float, val target: Int) {
+        var startNs = -1L
+    }
+
+    private val kicks = ArrayList<Kick>()
+    private var nowNs by mutableLongStateOf(0L)
+
+    fun add(k: Kick) {
+        kicks += k
+        nowNs += 1   // 让各行立刻读到新位移
+    }
+
+    fun isActive(): Boolean = kicks.isNotEmpty()
+
+    fun tick(t: Long) {
+        for (k in kicks) if (k.startNs < 0) k.startNs = t
+        val limitNs = (LineMotion.SETTLE_MS + LineMotion.MAX_STEPS * LineMotion.STAGGER_MS + 50L) * 1_000_000L
+        kicks.removeAll { t - it.startNs > limitNs }
+        nowNs = t
+    }
+
+    fun clear() {
+        kicks.clear()
+        nowNs += 1
+    }
+
+    fun offsetFor(row: Int): Float {
+        val now = nowNs
+        var sum = 0f
+        for (k in kicks) {
+            val elapsedMs = if (k.startNs < 0) 0L else (now - k.startNs) / 1_000_000L
+            sum += k.delta * LineMotion.remaining(elapsedMs, row, k.target)
+        }
+        return sum
+    }
+}
+
+// ============================================================================
+// 等待球行 —— 和歌词同字号、同行高、左对齐的「· · ·」
+// ============================================================================
+
+/**
+ * 只有当前空档那一行会读播放位置；其他空档行高度为 0。
+ * 行高、透明度、亮度、呼吸全部是播放位置的函数（[WaitingDots]），暂停即停、拖动即跳。
+ */
+@Composable
+private fun WaitingDotsRow(
+    gap: LyricGap,
+    active: Boolean,
+    positionMs: State<Long>,
+    modifier: Modifier = Modifier
+) {
+    if (!active) {
+        Box(modifier.fillMaxWidth().height(0.dp))
+        return
+    }
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val family = LyricFont.currentFamily()
+    val dot = remember(family, density) {
+        measurer.measure(AnnotatedString("·"), lyricTextStyle(family, DOT_FONT_SCALE))
+    }
+    // 整行高度 = 一行单行歌词的行盒（行高 + 上下句间距），开唱前随 presence 收起
+    val rowHeightPx = with(density) { wrappedLineHeight(1f).toPx() + LyricLineSpacing.toPx() * 2f }
+    val fontPx = with(density) { (LyricFontSize * DOT_FONT_SCALE).toPx() }
+
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .layout { measurable, constraints ->
+                val p = WaitingDots.presence(positionMs.value, gap.startMs, gap.endMs)
+                val h = (rowHeightPx * p).roundToInt().coerceAtLeast(0)
+                val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+                layout(placeable.width, h) { placeable.place(0, 0) }
             }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .offset { IntOffset(0, (dotsCenterY - halfRow).toInt()) }
-            ) {
-                LyricWaitingDots(Modifier.fillMaxWidth(), spanMs = dotsSpanMs)
+    ) {
+        val pos = positionMs.value
+        val presence = WaitingDots.presence(pos, gap.startMs, gap.endMs)
+        if (presence <= 0f) return@Canvas
+        val s = WaitingDots.breath(pos, gap.startMs) * (0.6f + 0.4f * presence)
+        // 「·」的墨迹大约在基线上方 0.30em：把墨迹中心对到行中线
+        val inkY = dot.firstBaseline - fontPx * 0.30f
+        val top = size.height / 2f - inkY
+        val halfBox = dot.size.width / 2f
+        val step = fontPx * DOT_STEP_EM
+        val firstInkX = fontPx * 0.12f   // 第一颗墨迹贴左边，和歌词首字对齐
+        for (i in 0..2) {
+            val cx = firstInkX + i * step
+            val a = WaitingDots.alpha(i, pos, gap.startMs, gap.endMs) * presence
+            withTransform({ scale(s, s, pivot = Offset(cx, top + inkY)) }) {
+                drawText(
+                    textLayoutResult = dot,
+                    color = Color.White.copy(alpha = a.coerceIn(0f, 1f)),
+                    topLeft = Offset(cx - halfBox, top)
+                )
             }
         }
     }
@@ -492,8 +672,8 @@ private fun KaraokeLine(
 
     BoxWithConstraints(modifier) {
         val maxWidthPx = with(density) { maxWidth.toPx() }.toInt()
-        val layoutWidthPx = (maxWidthPx * 0.92f).toInt()
-        val styleForChars = KaraokeStyle.copy(fontFamily = LyricFont.currentFamily())
+        val layoutWidthPx = (maxWidthPx * LINE_WIDTH_FRACTION).roundToInt()
+        val styleForChars = lyricTextStyle(LyricFont.currentFamily())
 
         // ⚠️ 攻击性检查（Beta14）：布局缓存必须把**字体**也算进 key，
         //    否则用户在设置里换歌词字体后 remember 命中旧缓存 → 不重排。
@@ -532,6 +712,7 @@ private fun KaraokeLine(
             if (text.isEmpty()) return@Canvas
             val pos = positionMs.value
             val lit = SpreadLight.litAlpha(isLit, focus)
+            val risePx = CHAR_RISE_EM * LyricFontSize.toPx()
             val litWhite = Color.White.copy(alpha = lit)
             val dimNow = Color.White.copy(alpha = SpreadLight.dimAlpha(focus))
 
@@ -541,8 +722,10 @@ private fun KaraokeLine(
                 val layout = charLayouts[i]
                 val p = c.progressAt(pos)
 
-                // 画字的位置：整行布局的字格左上角
-                val at = Offset(cell.left, cell.top)
+                // 3.0.7-r 逐字浮起：唱到的字随自己的进度上移 CHAR_RISE_EM 个字号（只位移不放大）；
+                //   整句乘 lineZoom：本句还在播 = 1，成过去时 → 0 随滚动落回。
+                val rise = risePx * SpreadLight.growAt(pos, c.startMs, c.endMs) * lineZoom
+                val at = Offset(cell.left, cell.top - rise)
 
                 // 暗底子（未唱 / 正在唱的未揭示部分）
                 val dim = dimNow
@@ -550,8 +733,8 @@ private fun KaraokeLine(
                 // 字放大（3.0.2-r）：与亮度解耦，按 SpreadLight.growAt 平滑长大。
                 //   短字也至少用 GROW_MIN_MS，唱完继续长完再锁定（「花开不谢」）；
                 //   整句乘 [lineZoom]：本句还在播 = 1，成过去时 → 0 随滚动缩回。
-                val grown = 1f + (CHAR_SCALE - 1f) * SpreadLight.growAt(pos, c.startMs, c.endMs)
-                val scale = 1f + (grown - 1f) * lineZoom
+                // 放大改成上浮（逐字大小不一致的根源），这里固定 1
+                val scale = 1f
 
                 // 光晕层改走 WebView（方法 B），Canvas 只画底子 + 揭示（drawChar）
                 drawChar(
@@ -713,29 +896,19 @@ private fun SyncedLine(
         return
     }
 
-    Text(
+    BasicText(
         text = line.plainText,
         modifier = modifier
-            .fillMaxWidth(0.92f)
+            .fillMaxWidth(LINE_WIDTH_FRACTION)
             .graphicsLayer {
                 val progress = timeline.lineProgress(lineIndex, positionMs.value)
                 val baseAlpha = 0.38f + 0.62f * progress
                 this.alpha = (0.6f + 0.4f * focus) * (0.6f + 0.4f * baseAlpha)
-                // 真机 Beta9「花开不谢」（与 KaraokeLine 同一规则）：
-                //   唱过的部分保持放大，**本句还在播就不缩**；
-                //   本句成过去时（lineZoom→0）才随滚动缩回 1.0。
-                val grown = 1f + (CHAR_SCALE - 1f) * progress
-                val s = 1f + (grown - 1f) * lineZoom
-                scaleX = s
-                scaleY = s
-                transformOrigin = TransformOrigin(0f, 0.5f)
+                // 3.0.7-r：不再整行缩放；跟逐字行一样整句随进度轻轻浮起，成过去时落回
+                val t = progress.coerceIn(0f, 1f)
+                translationY = -CHAR_RISE_EM * LyricFontSize.toPx() * (t * t * (3f - 2f * t)) * lineZoom
             },
-        color = Color.White,
-        fontSize = LyricFontSize,
-        fontFamily = LyricFont.currentFamily(),
-        lineHeight = LineLevelStyle.lineHeight,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = BG_LETTER_SPACING
+        style = lyricTextStyle(LyricFont.currentFamily())
     )
 }
 
@@ -752,22 +925,13 @@ fun StaticLyricLine(
     fontStyle: FontStyle = FontStyle.Normal,
     focus: Float = 0f
 ) {
-    Text(
+    // 3.0.7-r：和逐字行同一套排版（BasicText 不合并 LocalTextStyle，量出来和 TextMeasurer 一致）
+    BasicText(
         text = text,
-        modifier = modifier.graphicsLayer { this.alpha = alpha + (1f - alpha) * focus },
-        // 真机 Beta11：透明度**只在 graphicsLayer 上应用一次**。
-        // 旧法 color 也乘一遍 alpha → 实际亮度 0.30×0.30 = 0.09，
-        // 跟唱完的行（0.6）完全对不上，看上去"已唱的只是暗了一点点"。
-        color = Color.White,
-        fontSize = LyricFontSize * fontScale,
-        fontFamily = LyricFont.currentFamily(),
-        // 真机 Beta7：折行时两行之间太宽 → 间距收到原来的 3/5。
-        // 旧公式 (LineLevelStyle.lineHeight × scale + 12f) 里 12f 被加了两次，
-        // 字 34sp 时 lineHeight 达 66.5sp（间距 32.5sp）—— 这就是"过宽"的来源。
-        lineHeight = wrappedLineHeight(fontScale),
-        fontWeight = FontWeight.Light,
-        fontStyle = fontStyle,
-        letterSpacing = (BG_LETTER_SPACING.value * fontScale).sp
+        modifier = modifier
+            .fillMaxWidth(LINE_WIDTH_FRACTION)
+            .graphicsLayer { this.alpha = alpha + (1f - alpha) * focus },
+        style = lyricTextStyle(LyricFont.currentFamily(), fontScale, fontStyle)
     )
 }
 
