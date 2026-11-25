@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -62,14 +66,20 @@ object ContainerTransform {
         return if (!closing) {
             Phases(
                 cover = CoverEase.transform(seg(t, 0f, 0.72f)),
-                unroll = UnrollEase.transform(seg(t, 0.02f, 0.95f)),
-                reveal = FastOutSlowInEasing.transform(seg(t, 0.22f, 1f))
+                // 3.1.1-r 真机钦定的节奏（像 App 图标打开）：
+                //   ① 起步只有封面；
+                //   ② 封面往上飞的同时，下面像卷轴一样连续展开（不是等封面到顶才开始）；
+                //   ③ 封面顶到顶、铺满的那一刻，卷轴**还没展开完**；
+                //   ④ 剩下的再慢慢铺满。
+                // 所以 unroll 从 0 就起跑、整段 0→1，而 cover 在 0.72 就结束了。
+                unroll = UnrollEase.transform(seg(t, 0f, 1f)),
+                reveal = FastOutSlowInEasing.transform(seg(t, 0.30f, 1f))
             )
         } else {
             val u = 1f - t
             Phases(
                 cover = 1f - CoverEase.transform(seg(u, 0.18f, 1f)),
-                unroll = 1f - UnrollEase.transform(seg(u, 0f, 0.70f)),
+                unroll = 1f - UnrollEase.transform(seg(u, 0f, 0.45f)),
                 reveal = 1f - RetractEase.transform(seg(u, 0f, 0.40f))
             )
         }
@@ -93,17 +103,18 @@ object ContainerTransform {
      * 下沿 = 当前封面底边 + 一段提前量（随展开收成 0），并夹在「当前缩放后的页面底边」
      * 以内 —— 所以窗口里永远有内容，不会露出黑底；封面下方那圈渐变也一直在。
      */
-    fun window(card: Rect, w: Float, h: Float, ph: Phases): Rect {
+    fun window(card: Rect, w: Float, h: Float, coverHeight: Float, ph: Phases): Rect {
         val c = ph.cover
         val s0 = startScale(card, w)
         val sc = s0 + (1f - s0) * c
         val ty = (card.center.y - s0 * w / 2f) * (1f - c)
         val pageBottom = ty + sc * h
-        val coverBottom = lerp(card.bottom, w, c)
-        // ⚠️ 3.0.8-r 的 bug：下沿只在「封面底边 + 提前量」里算，铺满时仍是封面底边（= 屏宽），
-        //    整页被裁到只剩封面 → 点开一片黑。必须往**屏幕底**插值，unroll = 1 时就是全屏。
-        val lead = minOf(coverBottom + (h * BOTTOM_LEAD) * (1f - c), pageBottom)
-        val bottom = lerp(lead, h, ph.unroll)
+        // 封面底边：用**封面真实高度**（竖版封面比屏宽高），未知时退回屏宽
+        val coverH = if (coverHeight > 0f) coverHeight else w
+        val coverBottom = lerp(card.bottom, coverH, c)
+        // 前半程窗口就停在封面底边（只见封面），最后一段才往屏幕底展开。
+        // ⚠️ 铺满时必须等于 h：3.0.8-r 停在封面底边 → 整页被裁只剩封面。
+        val bottom = lerp(coverBottom, h, ph.unroll)
             .coerceAtMost(maxOf(pageBottom, coverBottom))
             .coerceAtLeast(coverBottom)
         return Rect(lerp(card.left, 0f, c), lerp(card.top, 0f, c), lerp(card.right, w, c), bottom)
@@ -127,6 +138,22 @@ fun Modifier.detailReveal(): Modifier = composed {
         alpha = v
         translationY = (1f - v) * 24.dp.toPx()
     }
+}
+
+/**
+ * 详情页封面的真实高度（页面坐标 px）。各页封面通过 [reportCoverHeight] 上报，
+ * 容器变换据此决定"前半程只露封面"时下沿停在哪。
+ */
+class CoverHeightHolder {
+    var px by mutableFloatStateOf(0f)
+}
+
+val LocalDetailCoverHeight = staticCompositionLocalOf { CoverHeightHolder() }
+
+/** 挂在封面那张图上：把自己的高度告诉容器变换。 */
+fun Modifier.reportCoverHeight(): Modifier = composed {
+    val holder = LocalDetailCoverHeight.current
+    onSizeChanged { holder.px = it.height.toFloat() }
 }
 
 private class WindowShape(private val rect: Rect, private val corner: Float) : Shape {
@@ -159,9 +186,11 @@ fun ContainerTransformBox(
     val backdrop = remember(origin) {
         if (origin == null) ({ 1f }) else ({ ContainerTransform.phases(progress(), closing()).cover })
     }
+    val coverHolder = remember { CoverHeightHolder() }
     CompositionLocalProvider(
         LocalDetailReveal provides reveal,
-        LocalDetailBackdrop provides backdrop
+        LocalDetailBackdrop provides backdrop,
+        LocalDetailCoverHeight provides coverHolder
     ) {
         Box(
             modifier
@@ -179,7 +208,7 @@ fun ContainerTransformBox(
                         return@graphicsLayer
                     }
                     val ph = ContainerTransform.phases(p, closing())
-                    val win = ContainerTransform.window(o, size.width, size.height, ph)
+                    val win = ContainerTransform.window(o, size.width, size.height, coverHolder.px, ph)
                     val corner = ContainerTransform.cornerAt(ph.cover, cornerPx) + cornerPx * back
                     shape = WindowShape(win, corner)
                     clip = true

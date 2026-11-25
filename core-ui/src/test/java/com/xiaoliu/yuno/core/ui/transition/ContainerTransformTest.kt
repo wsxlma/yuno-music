@@ -12,7 +12,7 @@ class ContainerTransformTest {
 
     @Test
     fun openEndsAtFullScreen() {
-        val win = ContainerTransform.window(card, w, h, ContainerTransform.phases(1f, closing = false))
+        val win = ContainerTransform.window(card, w, h, 0f, ContainerTransform.phases(1f, closing = false))
         assertEquals(0f, win.left, 0.5f)
         assertEquals(0f, win.top, 0.5f)
         assertEquals(w, win.right, 0.5f)
@@ -22,7 +22,7 @@ class ContainerTransformTest {
 
     @Test
     fun startsAtCardRect() {
-        val win = ContainerTransform.window(card, w, h, ContainerTransform.phases(0f, closing = false))
+        val win = ContainerTransform.window(card, w, h, 0f, ContainerTransform.phases(0f, closing = false))
         assertEquals(card.left, win.left, 0.5f)
         assertEquals(card.top, win.top, 0.5f)
         assertEquals(card.right, win.right, 0.5f)
@@ -33,7 +33,7 @@ class ContainerTransformTest {
         var prev = 0f
         var t = 0f
         while (t <= 1f) {
-            val win = ContainerTransform.window(card, w, h, ContainerTransform.phases(t, closing = false))
+            val win = ContainerTransform.window(card, w, h, 0f, ContainerTransform.phases(t, closing = false))
             assertTrue("bottom went backwards at $t", win.bottom + 0.5f >= prev)
             prev = win.bottom
             t += 0.01f
