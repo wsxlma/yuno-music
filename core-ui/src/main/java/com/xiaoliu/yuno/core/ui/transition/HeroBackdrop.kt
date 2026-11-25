@@ -23,7 +23,7 @@ import coil3.compose.AsyncImage
 @Composable
 fun HeroBackdropImage(url: String?, modifier: Modifier = Modifier) {
     val backdrop = LocalDetailBackdrop.current
-    val heavy by remember(backdrop) { derivedStateOf { backdrop() >= 0.5f } }
+    val heavy by remember(backdrop) { derivedStateOf { backdrop() >= 0.15f } }
     AsyncImage(
         model = url,
         contentDescription = null,

@@ -360,7 +360,7 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                         shape = windowShape(win, cornerPx)
                         clip = true
                         // 收起最后 15% 淡出，交回底下真正的迷你胶囊（同位置、同尺寸，看不出替换）
-                        alpha = ((1f - p) / 0.15f).coerceIn(0f, 1f)
+                        alpha = ((1f - p) / 0.10f).coerceIn(0f, 1f)
                     }
             ) {
                 Box(
@@ -442,6 +442,11 @@ private fun MainShell(
                         vm = playerVm,
                         onExpand = onOpenPlayer,
                         hazeState = hazeState,
+                        // 3.1.1-r：播放页一拉起就快速隐去胶囊（25% 内淡完），
+                        // 这样只有"从它位置长出来的那一份"，不会两份叠在一起
+                        modifier = Modifier.graphicsLayer {
+                            alpha = (1f - sheetCover * 4f).coerceIn(0f, 1f)
+                        },
                         onDragUpdate = onMiniDrag,
                         onDragEnd = onMiniDragEnd,
                         onBoundsChange = onMiniBounds,

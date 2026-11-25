@@ -1,6 +1,7 @@
 package com.xiaoliu.yuno.feature.detail
 
 import com.xiaoliu.yuno.core.ui.transition.HeroBackdropImage
+import com.xiaoliu.yuno.core.ui.transition.reportCoverHeight
 import com.xiaoliu.yuno.core.ui.transition.LocalDetailReveal
 import com.xiaoliu.yuno.core.ui.transition.detailReveal
 import coil3.compose.AsyncImage
@@ -203,6 +204,7 @@ private fun PldHero(
                 Modifier
                     .fillMaxWidth()
                     .height(coverHeight)
+                    .reportCoverHeight()
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         drawContent()
@@ -210,7 +212,7 @@ private fun PldHero(
                             brush = Brush.verticalGradient(
                                 0f to Color.Black,
                                 0.70f to Color.Black,
-                                1f to Color.Black.copy(alpha = 1f - detailMask().coerceIn(0f, 1f))
+                                1f to Color.Transparent
                             ),
                             blendMode = BlendMode.DstIn
                         )
