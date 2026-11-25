@@ -1,5 +1,6 @@
 package com.xiaoliu.yuno.feature.detail
 
+import com.xiaoliu.yuno.core.ui.transition.detailReveal
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.graphicsLayer
@@ -240,6 +241,7 @@ private fun CollectionHero(
                 Modifier
                     .fillMaxWidth()
                     .height(statusTop + 56.dp)
+                    .detailReveal()
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 0.42f),
@@ -249,6 +251,7 @@ private fun CollectionHero(
             )
             Row(
                 Modifier
+                    .detailReveal()
                     .statusBarsPadding()
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 8.dp),

@@ -614,9 +614,12 @@ fun drawChar(
                 // 越过头部渐暗到透明。所以「谅」会呈现左亮右暗，而不是半截截断。
                 // 坐标是字自己的局部坐标（drawText 已按 at 平移），越界交给 Clamp。
                 val (startX, endX) = SpreadLight.gradientSpan(reveal, cell.safeWidth)
+                // 3.0.5-r 真机「和」字整块中灰的根因：brush 版 drawText 的 alpha 默认 NaN =「沿用画笔上一次的透明度」，
+                // 而同一个 layout 的画笔刚被暗底设成 0.40 → 亮层也只有 0.40，叠出来 ≈0.64 的整块灰。必须显式给 1。
                 drawText(
                     textLayoutResult = layout,
                     topLeft = at,
+                    alpha = 1f,
                     brush = Brush.horizontalGradient(
                         0f to lit,
                         1f to Color.White.copy(alpha = 0f),

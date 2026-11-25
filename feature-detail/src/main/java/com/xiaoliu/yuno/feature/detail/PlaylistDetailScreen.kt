@@ -1,5 +1,6 @@
 package com.xiaoliu.yuno.feature.detail
 
+import com.xiaoliu.yuno.core.ui.transition.detailReveal
 import coil3.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.graphicsLayer
@@ -225,6 +226,7 @@ private fun PldHero(
                 Modifier
                     .fillMaxWidth()
                     .height(statusTop + 56.dp)
+                    .detailReveal()
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 0.42f),
@@ -235,6 +237,7 @@ private fun PldHero(
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .detailReveal()
                     .statusBarsPadding()
                     .padding(start = 14.dp, top = 12.dp)
             ) {

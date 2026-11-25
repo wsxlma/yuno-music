@@ -1,5 +1,6 @@
 package com.xiaoliu.yuno.nav
 
+import com.xiaoliu.yuno.core.ui.transition.ContainerTransformBox
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.EnterTransition
 import com.xiaoliu.yuno.core.ui.transition.LocalCoverHandoff
@@ -561,34 +562,8 @@ private fun DetailHost(
                 .graphicsLayer { alpha = p.value }
                 .background(Color.Black.copy(alpha = 0.32f))
         )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val t = p.value
-                    val o = origin
-                    if (o != null && size.width > 0f) {
-                        // 等比缩放：卡片宽 → 屏宽，左上角从卡片位置移到 (0,0)。卡片是方是长都一样。
-                        val s0 = (o.width / size.width).coerceIn(0.05f, 1f)
-                        val sc = s0 + (1f - s0) * t
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = sc
-                        scaleY = sc
-                        translationX = o.left * (1f - t)
-                        translationY = o.top * (1f - t)
-                        // 圆角在缩放前的坐标里算，视觉上从卡片圆角平滑收到 0
-                        shape = RoundedCornerShape((DETAIL_CARD_CORNER.toPx() * (1f - t) / sc).coerceAtLeast(0f))
-                        clip = true
-                        alpha = (t / 0.12f).coerceIn(0f, 1f)
-                    } else {
-                        alpha = t
-                        translationX = (1f - t) * 64.dp.toPx()
-                        val sc = 0.96f + 0.04f * t
-                        scaleX = sc
-                        scaleY = sc
-                    }
-                }
-        ) {
+        // 3.0.5-r：桌面图标式打开 —— 卡片外框 + 先封面、后控件（见 core-ui ContainerTransform）
+        ContainerTransformBox(origin = origin, progress = { p.value }) {
             content({ close() })
         }
     }
