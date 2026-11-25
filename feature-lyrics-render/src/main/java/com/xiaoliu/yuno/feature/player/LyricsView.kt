@@ -182,7 +182,7 @@ private val DEPTH_BLUR = 4.4.dp
 // 3.0.10-r：真机「三个特别小的点，观感极差」→ 放大到 2.6 倍字号（墨迹约 10dp），
 // 间距按**基础字号**算，不跟着放大倍数一起变宽。
 private const val DOT_FONT_SCALE = 2.6f
-private const val DOT_STEP_EM = 0.62f
+private const val DOT_STEP_EM = 0.95f
 
 private fun lyricTextStyle(
     family: FontFamily?,
@@ -632,7 +632,7 @@ private fun WaitingDotsRow(
         val halfBox = dot.size.width / 2f
         val basePx = LyricFontSize.toPx()
         val step = basePx * DOT_STEP_EM
-        val firstInkX = basePx * 0.10f   // 第一颗墨迹贴左边，和歌词首字对齐
+        val firstInkX = fontPx * 0.14f   // 第一颗墨迹贴左边，和歌词首字对齐
         for (i in 0..2) {
             val cx = firstInkX + i * step
             val a = WaitingDots.alpha(i, pos, gap.startMs, gap.endMs) * presence

@@ -233,8 +233,11 @@ fun ContainerTransformBox(
                         scaleX = sc
                         scaleY = sc
                         // 起点：封面中心对准卡片中心（Crop 居中裁）；终点：左上角 (0,0)
+                        // ⚠️ 竖向必须用**封面真实高度**：竖版封面比屏宽高，
+                        //    按屏宽算会让起点偏上 → 返回落地时"下半截裁切"突然变成"上半截裁切"。
+                        val coverH = if (coverHolder.px > 0f) coverHolder.px else w
                         translationX = (o.center.x - s0 * w / 2f) * (1f - c)
-                        translationY = (o.center.y - s0 * w / 2f) * (1f - c)
+                        translationY = (o.center.y - s0 * coverH / 2f) * (1f - c)
                     }
             ) { content() }
         }
