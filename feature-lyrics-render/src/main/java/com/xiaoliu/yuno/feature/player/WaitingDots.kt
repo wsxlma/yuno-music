@@ -20,7 +20,7 @@ internal object WaitingDots {
     const val EXIT_MS = 300L
     /** 呼吸：三颗一起在 1.0 ↔ [BREATH_SCALE] 之间缩放，周期 [BREATH_PERIOD_MS] */
     const val BREATH_SCALE = 1.15f
-    const val BREATH_PERIOD_MS = 1_600L
+    const val BREATH_PERIOD_MS = 2_600L
 
     private fun smooth(t: Float): Float {
         val x = t.coerceIn(0f, 1f)

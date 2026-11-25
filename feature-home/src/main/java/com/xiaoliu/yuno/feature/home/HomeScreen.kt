@@ -137,7 +137,11 @@ fun HomeScreen(
     var mixClosing by remember { mutableStateOf(false) }
 
     fun openMix(mix: HomeMix, rootRect: Rect) {
-        sourceRect = rootRect.takeIf { it.width > 1f && it.height > 1f }?.translate(-origin)
+        // 3.1.3-r：最近七天卡是「三枚圆图 + 流动底」的拼贴，不是单张封面。
+        //   让它参与封面飞行，收回时那张大封面和卡片的构图象对不上 → 会闪一下。
+        //   这里按长宽比识别（拼贴卡是宽扁的，Mix 卡是竖的），宽扁卡就不飞封面。
+        val flyCover = rootRect.width > 1f && rootRect.height > 1f && rootRect.height / rootRect.width > 0.8f
+        sourceRect = rootRect.takeIf { flyCover }?.translate(-origin)
         mixClosing = false
         openedKind = mix.kind
         mixScope.launch {

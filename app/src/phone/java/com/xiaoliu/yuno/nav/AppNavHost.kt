@@ -355,6 +355,7 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                 onBoundsChange = { miniBounds = it },
                 onCoverBoundsChange = { miniCoverBounds = it },
                 modifier = Modifier
+                    .graphicsLayer { alpha = if (sheetVisible) 0f else 1f }
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.navigationBars)
@@ -390,8 +391,6 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                     .graphicsLayer {
                         shape = windowShape(win, cornerPx)
                         clip = true
-                        // 收起最后 15% 淡出，交回底下真正的迷你胶囊（同位置、同尺寸，看不出替换）
-                        alpha = ((1f - p) / 0.10f).coerceIn(0f, 1f)
                     }
             ) {
                 Box(
@@ -476,7 +475,9 @@ private fun MainShell(
                         // 3.1.1-r：播放页一拉起就快速隐去胶囊（25% 内淡完），
                         // 这样只有"从它位置长出来的那一份"，不会两份叠在一起
                         modifier = Modifier.graphicsLayer {
-                            alpha = (1f - sheetCover * 4f).coerceIn(0f, 1f)
+                            // 播放页一出现，原位置的胶囊立刻让位（同一矩形、同一张封面，
+                            // 看起来就是它被拉起来），不允许两份同时在场
+                            alpha = if (sheetCover > 0.001f) 0f else 1f
                         },
                         onDragUpdate = onMiniDrag,
                         onDragEnd = onMiniDragEnd,
