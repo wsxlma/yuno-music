@@ -212,6 +212,10 @@ fun ContainerTransformBox(
                     val corner = ContainerTransform.cornerAt(ph.cover, cornerPx) + cornerPx * back
                     shape = WindowShape(win, corner)
                     clip = true
+                    // 3.1.4-r：缩回最后一小段整页淡出。
+                    //   否则落回卡片后，详情页还会在卡片矩形里多站几十毫秒，
+                    //   那层主题渐变就"残留"在缩小态上（真机：收回后有半秒渐变）。
+                    alpha = if (closing()) (p / 0.10f).coerceIn(0f, 1f) else 1f
                     // 飞行时给一点浮起感，落地时收回 0（与卡片一致）
                     shadowElevation = 10.dp.toPx() * (1f - ph.cover) * ph.cover * 4f
                     val s = 1f - 0.1f * back
