@@ -1,5 +1,9 @@
 package com.xiaoliu.yuno.feature.home
 
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import com.xiaoliu.yuno.core.ui.transition.LocalCoverHandoff
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
@@ -108,33 +112,39 @@ fun HomeScreen(
     val mixScope = rememberCoroutineScope()
     val density = LocalDensity.current
 
-    // ── 一镜到底（卡片 ↔ 集合页）─────────────────────────────────────────
-    // hero：0 = 封面停在来源卡片上，1 = 封面铺在集合页顶部。初值 1：转屏后直接是打开态。
-    // mixBack：预测性返回拖动进度，页面随之缩小、偏移，封面跟着页面走。
+    // ── 一镜到底（3.0.4-r：整页缩放，与专辑页同一套）─────────────────────
+    // 旧版是「封面单独飞 + 页面淡入」两条曲线，返回时两头顿。现在集合页整页就是一张卡：
+    // 从被点卡片的矩形等比放大到全屏，返回沿同一条进度缩回。集合页画在主页之上，主页一直垫在下面。
+    // hero：0 = 缩在卡片上，1 = 铺满全屏。初值 1：转屏后直接是打开态。
+    // mixBack：预测性返回拖动进度，页面随之轻微缩小。
     val hero = remember { Animatable(1f) }
     val mixBack = remember { Animatable(0f) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var sourceRect by remember { mutableStateOf<Rect?>(null) }
-    var heroIdle by remember { mutableStateOf<Rect?>(null) }
+    var mixClosing by remember { mutableStateOf(false) }
 
     fun openMix(mix: HomeMix, rootRect: Rect) {
         sourceRect = rootRect.takeIf { it.width > 1f && it.height > 1f }?.translate(-origin)
-        heroIdle = null
+        mixClosing = false
         openedKind = mix.kind
         mixScope.launch {
             mixBack.snapTo(0f)
             hero.snapTo(0f)
-            hero.animateTo(1f, HeroSpring)
+            hero.animateTo(1f, tween(MIX_OPEN_MS, easing = MixEmphasized))
         }
     }
 
     fun closeMix() {
+        if (mixClosing) return
+        mixClosing = true
         mixScope.launch {
-            hero.animateTo(0f, HeroSpring)
+            launch { mixBack.animateTo(0f, tween(MIX_CLOSE_MS, easing = MixEmphasized)) }
+            hero.animateTo(0f, tween(MIX_CLOSE_MS, easing = MixEmphasized))
             openedKind = null
             mixBack.snapTo(0f)
             hero.snapTo(1f)
+            mixClosing = false
         }
     }
 
@@ -144,7 +154,7 @@ fun HomeScreen(
             events.collect { event -> mixBack.snapTo(event.progress) }
             closeMix()
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            mixScope.launch { mixBack.animateTo(0f, HeroSpring) }
+            mixScope.launch { mixBack.animateTo(0f, tween(MIX_CLOSE_MS, easing = MixEmphasized)) }
             throw e
         }
     }
@@ -252,58 +262,46 @@ fun HomeScreen(
     }
 
     openedMix?.let { mix ->
-        val heroHeightPx = with(density) { MIX_HERO_HEIGHT.toPx() }
-        val backShiftPx = with(density) { BACK_SHIFT.toPx() }
-        val cardCornerPx = with(density) { 24.dp.toPx() }
-        val backCornerPx = with(density) { 28.dp.toPx() }
-        val w = containerSize.width.toFloat()
-        val h = containerSize.height.toFloat()
-
-        // 终点：集合页顶部大图的实测矩形（没测到就按默认版式），再套上返回手势的缩放/位移。
-        fun heroTarget(): Rect {
-            val idle = heroIdle ?: Rect(0f, 0f, w, heroHeightPx)
-            return HeroGeometry.underBack(idle, w, h, mixBack.value, BACK_SCALE, backShiftPx)
-        }
-
-        // 来源卡片滚出屏幕、或集合页大图已被滚走时不飞，退化为淡入淡出，不会凭空跳一下。
-        fun flightActive(): Boolean {
-            val src = sourceRect ?: return false
-            val idle = heroIdle
-            if (idle != null && idle.bottom <= 0f) return false
-            if (src.bottom <= 0f || src.top >= h) return false
-            return hero.isRunning || hero.value < 0.999f || mixBack.value > 0.0001f
-        }
-
+        val cornerPx = with(density) { 24.dp.toPx() }
+        // 底下的主页随集合页长大轻微压暗，给一点纵深
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = hero.value.coerceIn(0f, 1f) }
+                .background(Color.Black.copy(alpha = 0.32f))
+        )
         MixDetailScreen(
             mix = mix,
             onBack = { closeMix() },
             onPlayTrack = { track, queue -> vm.playTrack(track, queue) },
             onPlayAll = { tracks, shuffle -> vm.playMix(tracks, shuffle) },
-            heroAlpha = { if (flightActive()) 0f else 1f },
-            onHeroBounds = { rootRect ->
-                if (mixBack.value == 0f && !hero.isRunning) heroIdle = rootRect.translate(-origin)
-            },
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = HeroGeometry.pageAlpha(hero.value)
-                    val s = 1f - BACK_SCALE * mixBack.value
-                    scaleX = s
-                    scaleY = s
-                    translationX = mixBack.value * backShiftPx
+                    val t = hero.value
+                    val back = 1f - BACK_SCALE * mixBack.value
+                    val src = sourceRect
+                    if (src != null && size.width > 0f) {
+                        // 等比缩放：卡片宽 → 屏宽，左上角从卡片位置移到 (0,0)；返回手势再整体缩一点
+                        val s0 = (src.width / size.width).coerceIn(0.05f, 1f)
+                        val sc = (s0 + (1f - s0) * t) * back
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = sc
+                        scaleY = sc
+                        translationX = src.left * (1f - t) + size.width * (1f - back) / 2f
+                        translationY = src.top * (1f - t) + size.height * (1f - back) / 2f
+                        // 圆角在缩放前的坐标里算：打开时从卡片圆角收到 0，拖返回时再长出来
+                        val visualCorner = cornerPx * (1f - t) + cornerPx * mixBack.value
+                        shape = RoundedCornerShape((visualCorner / sc).coerceAtLeast(0f))
+                        clip = true
+                        alpha = (t / 0.12f).coerceIn(0f, 1f)
+                    } else {
+                        alpha = t.coerceIn(0f, 1f)
+                        scaleX = back
+                        scaleY = back
+                    }
                 }
         )
-
-        sourceRect?.let { src ->
-            FlyingCover(
-                url = mix.artworkUrl,
-                imageWidthPx = w.roundToInt().coerceAtLeast(1),
-                imageHeightPx = heroHeightPx.roundToInt().coerceAtLeast(1),
-                rect = { HeroGeometry.lerpRect(src, heroTarget(), hero.value) },
-                cornerPx = { HeroGeometry.lerp(cardCornerPx, backCornerPx * mixBack.value, hero.value) },
-                alpha = { if (flightActive()) 1f else 0f }
-            )
-        }
     }
     }
 }
@@ -538,16 +536,23 @@ private fun PlaylistsShelfSection(
 
 @Composable
 private fun PlaylistCard(playlist: Playlist, onClick: () -> Unit) {
+    // 3.0.4-r 一镜到底：记下封面矩形，点下时交给宿主（只在点击时读，不触发重组）
+    val handoff = LocalCoverHandoff.current
+    val coverRect = remember { arrayOf(Rect.Zero) }
     Column(
         Modifier
             .width(150.dp)
-            .clickable(onClick = onClick)
+            .clickable {
+                handoff?.offer(playlist.id, coverRect[0], playlist.artworkUrl.orEmpty())
+                onClick()
+            }
     ) {
         ArtworkImage(
             url = playlist.artworkUrl,
             modifier = Modifier
                 .width(150.dp)
                 .height(150.dp)
+                .onGloballyPositioned { coverRect[0] = Rect(it.positionInRoot(), it.size.toSize()) }
         )
         Spacer(Modifier.height(8.dp))
         Text(
@@ -615,66 +620,13 @@ private fun List<HomeSection>.findMix(kind: HomeMixKind?): HomeMix? = when (kind
     HomeMixKind.WEEKLY -> filterIsInstance<HomeSection.Weekly>().firstOrNull()?.mix
 }
 
-private val HeroSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 360f)
+private const val MIX_OPEN_MS = 420
+private const val MIX_CLOSE_MS = 380
+private val MixEmphasized = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 private const val BACK_SCALE = 0.1f
-private val BACK_SHIFT = 18.dp
 
 /** 与 [MixDetailScreen] 顶部大图同高。 */
 internal val MIX_HERO_HEIGHT = 382.dp
-
-/**
- * 飞行中的共享封面。
- *
- * 图片按终点（集合页大图）尺寸只测量、解码一次；飞行过程中只改外框位置、
- * 圆角和内部的等比缩放（等效 Crop），Coil 不会每帧重新请求，也不触发重组。
- */
-@Composable
-private fun FlyingCover(
-    url: String,
-    imageWidthPx: Int,
-    imageHeightPx: Int,
-    rect: () -> Rect,
-    cornerPx: () -> Float,
-    alpha: () -> Float
-) {
-    Box(
-        Modifier
-            .layout { measurable, _ ->
-                val r = rect()
-                val bw = r.width.roundToInt().coerceAtLeast(1)
-                val bh = r.height.roundToInt().coerceAtLeast(1)
-                val placeable = measurable.measure(Constraints.fixed(bw, bh))
-                layout(bw, bh) { placeable.place(r.left.roundToInt(), r.top.roundToInt()) }
-            }
-            .graphicsLayer {
-                this.alpha = alpha()
-                shape = RoundedCornerShape(cornerPx().coerceAtLeast(0f))
-                clip = true
-            }
-    ) {
-        AsyncImage(
-            model = url,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .layout { measurable, constraints ->
-                    val placeable = measurable.measure(Constraints.fixed(imageWidthPx, imageHeightPx))
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        placeable.place(
-                            (constraints.maxWidth - imageWidthPx) / 2,
-                            (constraints.maxHeight - imageHeightPx) / 2
-                        )
-                    }
-                }
-                .graphicsLayer {
-                    val r = rect()
-                    val k = HeroGeometry.cropScale(r.width, r.height, imageWidthPx.toFloat(), imageHeightPx.toFloat())
-                    scaleX = k
-                    scaleY = k
-                }
-        )
-    }
-}
 
 /** 顶栏下方的羽化带：内容滑进这段时逐渐被模糊、压暗，没有硬切线。 */
 private val HEADER_FADE = 18.dp
