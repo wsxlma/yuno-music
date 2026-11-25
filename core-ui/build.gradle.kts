@@ -36,6 +36,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.palette.ktx)
+    testImplementation(libs.junit)
     debugImplementation(libs.compose.ui.tooling)
 }
 

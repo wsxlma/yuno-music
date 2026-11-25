@@ -161,10 +161,17 @@ private fun wrappedLineHeight(fontScale: Float): TextUnit {
  */
 private const val LINE_WIDTH_FRACTION = 0.86f
 private val LYRIC_LETTER_SPACING = 1.02.sp
-private val LYRIC_WEIGHT = FontWeight.SemiBold
+/**
+ * 3.0.9-r：SemiBold 真机看「字太粗」，回到 Medium；
+ * 逐字行与静态行仍是同一个字重，换句不会因为字重不同重排。
+ */
+private val LYRIC_WEIGHT = FontWeight.Medium
 
 /** 唱到的字上浮量（字号比例）：随字自己的进度 smoothstep 浮起，只位移不放大 */
 private const val CHAR_RISE_EM = 0.08f
+
+/** 下一句提前这么久切成逐字行：只为预热文字测量，不影响亮度 */
+private const val PREWARM_MS = 240L
 
 /** 景深：离锚点行越远越暗、越虚；DEPTH_ROWS 行以外封顶 */
 private const val DEPTH_ROWS = 4
@@ -292,6 +299,12 @@ fun LyricsView(
     val activeGap by remember(timeline) {
         derivedStateOf { timeline.gapAt(positionMs.value) }
     }
+    // 3.0.9-r：换句卡顿的根因 —— 逐字行要现场量整行 + 每个字各量一次，
+    // 3.0.7-r 删掉 leadIndex 后这段测量正好落在换句那一帧。
+    // 这里只把「下一句提前 240ms 切成逐字行」留着（只为预热测量缓存，**不提前变亮**）。
+    val prewarmIndex by remember(timeline) {
+        derivedStateOf { timeline.indexOfLineAt(positionMs.value + PREWARM_MS) }
+    }
     val rows = remember(timeline) { buildLyricRows(lines.size, timeline.gaps) }
     val lineRow = remember(rows) {
         IntArray(lines.size).also { arr ->
@@ -373,21 +386,32 @@ fun LyricsView(
             itemsIndexed(rows, key = { _, row -> row.key }) { rowIndex, row ->
                 // 景深：离锚点行越远越暗越虚（第 2 行起），跟着换句一起过渡；手指拖动时全部清晰
                 val distance = abs(rowIndex - targetRow)
-                val depth by animateFloatAsState(
+                val depthAnim = animateFloatAsState(
                     targetValue = if (dragged) 0f else distance.coerceAtMost(DEPTH_ROWS).toFloat(),
                     animationSpec = tween(420, easing = FastOutSlowInEasing),
                     label = "depth"
                 )
-                val depthModifier = Modifier.graphicsLayer {
-                    translationY = motion.offsetFor(rowIndex)
-                    val far = ((depth - 1f) / (DEPTH_ROWS - 1)).coerceIn(0f, 1f)
-                    alpha = 1f - DEPTH_DIM * far
-                    val blur = DEPTH_BLUR.toPx() * far
-                    renderEffect =
-                        if (blur > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            BlurEffect(blur, blur, TileMode.Decal)
-                        } else null
+                // 3.0.9-r：模糊单独一层，且只在「档位」变化时才重挂。
+                //   换句那 420ms 里位移每帧都在动，模糊若和位移挤在同一层，
+                //   每帧都会重建一次高斯 → 正是「每换一行卡一下」。
+                val blurTiers = remember(density) {
+                    val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    val maxPx = with(density) { DEPTH_BLUR.toPx() }
+                    List(DEPTH_ROWS + 1) { tier ->
+                        val r = maxPx * ((tier - 1f) / (DEPTH_ROWS - 1)).coerceIn(0f, 1f)
+                        if (canBlur && r > 0.5f) BlurEffect(r, r, TileMode.Decal) else null
+                    }
                 }
+                val tier by remember {
+                    derivedStateOf { (depthAnim.value + 0.5f).toInt().coerceIn(0, DEPTH_ROWS) }
+                }
+                val depthModifier = Modifier
+                    .graphicsLayer {
+                        translationY = motion.offsetFor(rowIndex)
+                        val far = ((depthAnim.value - 1f) / (DEPTH_ROWS - 1)).coerceIn(0f, 1f)
+                        alpha = 1f - DEPTH_DIM * far
+                    }
+                    .graphicsLayer { renderEffect = blurTiers[tier] }
 
                 when (row) {
                     is LyricRow.Dots -> WaitingDotsRow(
@@ -402,7 +426,7 @@ fun LyricsView(
                         val line = lines[index]
                         // 空档里上一句已成过去时（暗回去），锚点交给等待球
                         val isCurrent = index == currentIndex && activeGap == null
-                        val wasLineCurrent = index <= currentIndex
+                        val wasLineCurrent = index <= currentIndex || index == prewarmIndex
                         // 先到位再亮：亮起晚 LIGHT_DELAY_MS（照 Apple 录屏的顺序），暗回去不延迟
                         val focus by animateFloatAsState(
                             targetValue = if (isCurrent) 1f else 0f,

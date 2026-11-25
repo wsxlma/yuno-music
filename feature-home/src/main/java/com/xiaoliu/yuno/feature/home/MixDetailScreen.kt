@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.rememberAsyncImagePainter
 import com.xiaoliu.yuno.core.model.HomeMix
 import com.xiaoliu.yuno.core.model.Track
 import com.xiaoliu.yuno.core.ui.component.rememberArtworkPalette
@@ -92,10 +93,17 @@ fun MixDetailScreen(
                 val detailMask = LocalDetailReveal.current
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val coverSize = maxWidth
+                    // 3.0.9-r：封面按图片真实长宽比铺开，不再固定 1:1
+                    val probe = rememberAsyncImagePainter(mix.artworkUrl)
+                    val intrinsic = probe.intrinsicSize
+                    val aspect = if (intrinsic.width > 0f && intrinsic.height > 0f) {
+                        intrinsic.width / intrinsic.height
+                    } else 1f
+                    val coverHeight = coverSize / aspect.coerceIn(0.72f, 1f)
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .height(coverSize + 48.dp)
+                            .height(coverHeight + 48.dp)
                             .clipToBounds()
                     ) {
                         HeroBackdropImage(mix.artworkUrl, Modifier.fillMaxSize())
@@ -113,7 +121,8 @@ fun MixDetailScreen(
                         )
                         Box(
                             Modifier
-                                .size(coverSize)
+                                .fillMaxWidth()
+                                .height(coverHeight)
                                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                                 .drawWithContent {
                                     drawContent()

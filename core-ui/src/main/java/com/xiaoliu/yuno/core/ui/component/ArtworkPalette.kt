@@ -155,29 +155,27 @@ fun rememberMergedPalette(urls: List<String>): ArtworkPalette {
     return palette
 }
 
-/** 几张封面按等权合并：色块累加权重后归一化，角色色取第一张（面积最大的封面）的。 */
+/**
+ * 几张封面合并：**每张各出一个颜色**，等权、去重。
+ *
+ * 3.0.9-r：上一版把所有色块按面积平均 —— 粉 + 白 + 绿平均出来就是一锅灰，
+ * 看着"根本没取到色"。现在不做平均，每张封面自己挑一个最有颜色倾向的代表色。
+ */
 private fun merge(parts: List<ArtworkPalette>): ArtworkPalette? {
     if (parts.isEmpty()) return null
-    if (parts.size == 1) return parts[0]
-    val share = 1f / parts.size
-    val acc = LinkedHashMap<Int, Float>()
+    val picked = ArrayList<Color>(4)
     parts.forEach { p ->
-        p.flowingSwatches().forEach { s ->
-            val key = s.color.toArgb()
-            acc[key] = (acc[key] ?: 0f) + s.weight * share
+        val c = if (p.vibrant.luminance() < 0.10f) p.dominant else p.vibrant
+        if (picked.none { it.toArgb() == c.toArgb() }) picked += c
+    }
+    // 不足三色时用亮/暗角色补，保证背景至少有两团有区别的颜色
+    if (picked.size < 3) {
+        listOf(parts[0].light, parts[0].dominant, parts[0].muted).forEach { c ->
+            if (picked.size < 3 && picked.none { it.toArgb() == c.toArgb() }) picked += c
         }
     }
-    val total = acc.values.sum().coerceAtLeast(1e-6f)
-    val merged = acc.entries
-        .sortedByDescending { it.value }
-        .take(4)
-        .map { WeightedSwatch(Color(it.key), (it.value / total).coerceAtLeast(0.05f)) }
-        .let { list ->
-            val sum = list.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1e-6f)
-            list.map { it.copy(weight = it.weight / sum) }
-        }
-    val head = parts[0]
-    return head.copy(swatches = merged)
+    val weight = 1f / picked.size
+    return parts[0].copy(swatches = picked.map { WeightedSwatch(it, weight) })
 }
 
 private suspend fun extractPalette(

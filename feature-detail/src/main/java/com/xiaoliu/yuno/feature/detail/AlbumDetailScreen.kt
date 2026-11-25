@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import coil3.compose.rememberAsyncImagePainter
 import com.xiaoliu.yuno.core.model.Track
 import com.xiaoliu.yuno.core.ui.component.ArtworkImage
 import com.xiaoliu.yuno.core.ui.component.YunoLoadingCircle
@@ -180,10 +181,18 @@ private fun CollectionHero(
     val detailMask = LocalDetailReveal.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val coverSize = maxWidth
+        // 3.0.9-r：封面不再固定 1:1。魔杰座这种竖版封面被裁成正方 → 头都被切了。
+        //  按图片真实长宽比铺开（最宽 1:1、最高 0.74:1，避免长图吃掉整屏）。
+        val probe = rememberAsyncImagePainter(artworkUrl)
+        val intrinsic = probe.intrinsicSize
+        val aspect = if (intrinsic.width > 0f && intrinsic.height > 0f) {
+            intrinsic.width / intrinsic.height
+        } else 1f
+        val coverHeight = coverSize / aspect.coerceIn(0.72f, 1f)
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(coverSize + 48.dp)
+                .height(coverHeight + 48.dp)
                 .clipToBounds()
         ) {
             HeroBackdropImage(artworkUrl, Modifier.fillMaxSize())
@@ -201,7 +210,8 @@ private fun CollectionHero(
             )
             Box(
                 Modifier
-                    .size(coverSize)
+                    .fillMaxWidth()
+                    .height(coverHeight)
                     .onGloballyPositioned {
                         onCoverBounds?.invoke(Rect(it.positionInRoot(), it.size.toSize()))
                     }

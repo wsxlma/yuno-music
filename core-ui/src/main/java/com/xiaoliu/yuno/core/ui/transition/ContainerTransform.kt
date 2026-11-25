@@ -76,11 +76,10 @@ object ContainerTransform {
     }
 
     /**
-     * 卡片圆角：整段飞行都保持 [cardCorner]，只在落地前最后 12% 收平。
-     * 旧版按 cover 线性衰减 → 一半路程就方了，看着"没有圆角"。
+     * 卡片圆角：**全程都是卡片圆角**，铺满之后也不收平（3.0.9-r 真机点名要的）。
+     * 旧版飞一半就变直角、3.0.8-r 最后 12% 收平，都不对。
      */
-    fun cornerAt(cover: Float, cardCorner: Float): Float =
-        cardCorner * (1f - FastOutSlowInEasing.transform(seg(cover, 0.88f, 1f)))
+    fun cornerAt(cover: Float, cardCorner: Float): Float = cardCorner
 
     /** 页面缩放起点：封面（边长 = 页宽）刚好以 Crop 方式铺满卡片。 */
     fun startScale(card: Rect, pageWidth: Float): Float =
@@ -101,9 +100,11 @@ object ContainerTransform {
         val ty = (card.center.y - s0 * w / 2f) * (1f - c)
         val pageBottom = ty + sc * h
         val coverBottom = lerp(card.bottom, w, c)
-        val lead = (h * BOTTOM_LEAD) * (1f - c)
-        val bottom = (coverBottom + lead * ph.unroll)
-            .coerceAtMost(pageBottom)
+        // ⚠️ 3.0.8-r 的 bug：下沿只在「封面底边 + 提前量」里算，铺满时仍是封面底边（= 屏宽），
+        //    整页被裁到只剩封面 → 点开一片黑。必须往**屏幕底**插值，unroll = 1 时就是全屏。
+        val lead = minOf(coverBottom + (h * BOTTOM_LEAD) * (1f - c), pageBottom)
+        val bottom = lerp(lead, h, ph.unroll)
+            .coerceAtMost(maxOf(pageBottom, coverBottom))
             .coerceAtLeast(coverBottom)
         return Rect(lerp(card.left, 0f, c), lerp(card.top, 0f, c), lerp(card.right, w, c), bottom)
     }
