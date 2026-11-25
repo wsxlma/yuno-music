@@ -8,6 +8,7 @@ class SpreadLightTest {
     @Test
     fun unsungCharacterHasNoLight() {
         assertEquals(0f, SpreadLight.alphaAt(0f, 0.5f), 0.0001f)
+        assertEquals(0f, SpreadLight.alphaAt(0f, 0f), 0.0001f)
     }
 
     @Test
@@ -17,50 +18,57 @@ class SpreadLightTest {
         }
     }
 
+    /** 「唱到的地方就是 10」：光头左边一律全亮，不再半亮。 */
     @Test
-    fun lightFallsOffMonotonicallyLeftToRight() {
-        val samples = (0..20).map { it / 20f }
-        for (progress in listOf(0.15f, 0.35f, 0.5f, 0.75f, 0.9f)) {
-            val alphas = samples.map { SpreadLight.alphaAt(progress, it) }
-            assertTrue("progress=$progress must not increase to the right", alphas.zipWithNext().all { (a, b) -> a >= b - 0.0001f })
+    fun sungPartIsFullyLitImmediately() {
+        for (p in listOf(0.1f, 0.3f, 0.5f, 0.8f, 0.95f)) {
+            for (k in 0..10) {
+                val x = p * k / 10f
+                assertEquals("p=$p x=$x", 1f, SpreadLight.alphaAt(p, x), 0.0001f)
+            }
         }
     }
 
+    /** 软边只在光头前面一小段，越过就是暗底。 */
     @Test
-    fun halfSungKeepsRightSideDark() {
-        val left = SpreadLight.alphaAt(0.5f, 0.1f)
-        val middle = SpreadLight.alphaAt(0.5f, 0.6f)
-        val right = SpreadLight.alphaAt(0.5f, 0.95f)
-        assertTrue(left > middle && middle > right)
+    fun unsungPartBeyondEdgeStaysDark() {
+        val p = 0.4f
+        assertEquals(0f, SpreadLight.alphaAt(p, p + SpreadLight.EDGE + 0.01f), 0.0001f)
+        assertEquals(0f, SpreadLight.alphaAt(p, 0.95f), 0.0001f)
+        val mid = SpreadLight.alphaAt(p, p + SpreadLight.EDGE / 2f)
+        assertTrue(mid in 0.3f..0.7f)
     }
 
     @Test
-    fun transitionBandIsWiderThanAHardCut() {
-        assertTrue(SpreadLight.FEATHER >= 0.5f)
+    fun lightFallsOffMonotonicallyLeftToRight() {
+        val samples = (0..40).map { it / 40f }
+        for (progress in listOf(0.05f, 0.35f, 0.5f, 0.75f, 0.9f)) {
+            val alphas = samples.map { SpreadLight.alphaAt(progress, it) }
+            assertTrue("progress=$progress", alphas.zipWithNext().all { (a, b) -> a >= b - 0.0001f })
+        }
     }
 
-    /** 审计 #2：渐变跨度只跟字宽有关，跟字在行里的位置无关（局部坐标）。 */
+    /** 刚进字不凭空亮一块：亮区总面积随进度连续增长，从 0 开始。 */
     @Test
-    fun gradientSpanIsLocalToTheGlyph() {
-        val (start, end) = SpreadLight.gradientSpan(0.5f, 40f)
-        assertTrue("span must sit inside the glyph's own box, got $start..$end", start > -40f && end < 40f * 1.7f)
-        assertTrue(end > start)
-    }
-
-    /** 审计 #3：右缘不会被截断成 0，接近唱完时连续逼近全亮，不跳。 */
-    @Test
-    fun rightEdgeRampsSmoothlyToFullyLit() {
-        assertEquals(0.74f, SpreadLight.alphaAt(0.9f, 1f), 0.02f)
-        var prev = 0f
+    fun litAreaGrowsContinuouslyFromZero() {
+        fun area(p: Float) = (0..200).sumOf { SpreadLight.alphaAt(p, it / 200f).toDouble() } / 201.0
+        assertTrue(area(0.01f) < 0.03)
+        var prev = 0.0
         for (i in 1..100) {
-            val a = SpreadLight.alphaAt(i / 100f, 1f)
-            assertTrue("right edge must not decrease (i=$i)", a >= prev - 0.0001f)
-            assertTrue("right edge must not jump (i=$i, ${a - prev})", a - prev <= 0.04f)
+            val a = area(i / 100f)
+            assertTrue("i=$i", a >= prev - 0.0001)
+            assertTrue("jump at i=$i", a - prev <= 0.03)
             prev = a
         }
     }
 
-    /** 绘制与断言同源：按 gradientSpan 线性插值得到的值就是 alphaAt。 */
+    @Test
+    fun gradientSpanIsLocalToTheGlyph() {
+        val (start, end) = SpreadLight.gradientSpan(0.5f, 40f)
+        assertEquals(20f, start, 0.001f)
+        assertTrue(end > start && end <= 40f * (0.5f + SpreadLight.EDGE) + 0.001f)
+    }
+
     @Test
     fun alphaMatchesTheDrawnGradient() {
         val w = 36f
@@ -71,6 +79,23 @@ class SpreadLightTest {
                 val drawn = ((end - xPx) / (end - start)).coerceIn(0f, 1f)
                 assertEquals(drawn, SpreadLight.alphaAt(progress, xPx / w), 0.0001f)
             }
+        }
+    }
+
+    /** 放大与亮度解耦：短字也至少用 GROW_MIN_MS 平滑长大，不弹。 */
+    @Test
+    fun growIsSmoothAndHasMinimumDuration() {
+        val start = 1000L
+        val shortEnd = start + 60L
+        assertEquals(0f, SpreadLight.growAt(start, start, shortEnd), 0.0001f)
+        assertTrue(SpreadLight.growAt(shortEnd, start, shortEnd) < 0.2f)
+        assertEquals(1f, SpreadLight.growAt(start + SpreadLight.GROW_MIN_MS, start, shortEnd), 0.0001f)
+        var prev = 0f
+        for (t in 0..SpreadLight.GROW_MIN_MS.toInt() step 8) {
+            val g = SpreadLight.growAt(start + t, start, shortEnd)
+            assertTrue(g >= prev - 0.0001f)
+            assertTrue("t=$t jump ${g - prev}", g - prev <= 0.06f)
+            prev = g
         }
     }
 }

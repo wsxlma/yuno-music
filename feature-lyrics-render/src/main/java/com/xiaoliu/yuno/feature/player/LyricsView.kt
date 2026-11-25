@@ -538,30 +538,18 @@ private fun KaraokeLine(
                 // 暗底子（未唱 / 正在唱的未揭示部分）
                 val dim = Color.White.copy(alpha = UNSUNG_ALPHA)
 
-                // 字放大（真机 Beta9）：
-                //   未唱 p=0        → 1.0
-                //   正在唱 0<p<1    → 1.0 → CHAR_SCALE 随字内进度生长
-                //   已唱 p=1        → CHAR_SCALE **锁定**（这就是"花开不谢"）
-                // 然后整句乘 [lineZoom]：本句还在播 = 1（保持），
-                // 本句成过去时 → 0（随滚动缩回原样）。
-                val cs = { q: Float ->
-                    val grown = if (q >= 1f) CHAR_SCALE else 1f + (CHAR_SCALE - 1f) * q
-                    1f + (grown - 1f) * lineZoom
-                }
+                // 字放大（3.0.2-r）：与亮度解耦，按 SpreadLight.growAt 平滑长大。
+                //   短字也至少用 GROW_MIN_MS，唱完继续长完再锁定（「花开不谢」）；
+                //   整句乘 [lineZoom]：本句还在播 = 1，成过去时 → 0 随滚动缩回。
+                val grown = 1f + (CHAR_SCALE - 1f) * SpreadLight.growAt(pos, c.startMs, c.endMs)
+                val scale = 1f + (grown - 1f) * lineZoom
 
                 // 光晕层改走 WebView（方法 B），Canvas 只画底子 + 揭示（drawChar）
-                when {
-                    p >= 1f -> drawChar(
-                        this, layout, at, cell, Color.White, cs(1f), 1f, scalePivotY = cell.bottom
-                    )
-                    p > 0f -> drawChar(
-                        this, layout, at, cell, dim, cs(p), p,
-                        scalePivotY = cell.bottom
-                    )
-                    else -> drawChar(
-                        this, layout, at, cell, dim, cs(0f), 0f, scalePivotY = cell.bottom
-                    )
-                }
+                drawChar(
+                    this, layout, at, cell,
+                    if (p >= 1f) Color.White else dim,
+                    scale, p, scalePivotY = cell.bottom
+                )
             }
         }
     }

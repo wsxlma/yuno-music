@@ -1,5 +1,13 @@
 package com.xiaoliu.yuno.nav
 
+import com.xiaoliu.yuno.core.ui.transition.LocalCoverHandoff
+import com.xiaoliu.yuno.core.ui.transition.FlyingSquareCover
+import com.xiaoliu.yuno.core.ui.transition.CoverHandoff
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.lerp as lerpRect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -137,6 +145,62 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
     val sheetTravelPx = with(density) { 260.dp.toPx() }
 
+    // ── 一镜到底：专辑卡 → 专辑页（3.0.2-r）──────────────────────────
+    // 卡片点下时把封面矩形交给 coverHandoff；这里画一张方形飞行封面，
+    // 从卡片位置放大到专辑页顶部，返回时从专辑页封面最后的位置沿原路飞回。
+    val coverHandoff = remember { CoverHandoff() }
+    val albumFlight = remember { Animatable(0f) }
+    var albumFlightSpec by remember { mutableStateOf<CoverHandoff.Offer?>(null) }
+    var albumBackTarget by remember { mutableStateOf<Rect?>(null) }
+    // 以下只在点击/关闭时读：普通容器存，滚动时不触发整页重组
+    val rootOrigin = remember { arrayOf(Offset.Zero) }
+    val albumCoverIdle = remember { arrayOf<Rect?>(null) }
+    val cardCornerPx = with(density) { 24.dp.toPx() }
+
+    // 专辑页顶部封面的默认位置：满宽方图，紧贴状态栏下方（与 CollectionHero 同一版式）
+    fun albumDefaultTarget(): Rect =
+        Rect(0f, statusBarTopPx.toFloat(), screenWidthPx, statusBarTopPx + screenWidthPx)
+
+    fun albumFlightActive(): Boolean =
+        albumFlightSpec != null &&
+            (albumFlight.isRunning || albumFlight.value < 0.999f || albumBackTarget != null)
+
+    fun openAlbum(album: Album) {
+        val offer = coverHandoff.take(album.id)
+        if (offer == null) {
+            albumFlightSpec = null
+            albumBackTarget = null
+            rootNav.navigate("album/${album.id}")
+            return
+        }
+        albumCoverIdle[0] = null
+        albumBackTarget = null
+        scope.launch {
+            albumFlight.snapTo(0f)
+            albumFlightSpec = offer.copy(rect = offer.rect.translate(-rootOrigin[0]))
+            rootNav.navigate("album/${album.id}")
+            albumFlight.animateTo(1f, AlbumFlightSpring)
+        }
+    }
+
+    // 关闭：封面已被滚出屏幕就不飞，只淡出；否则从当前位置飞回卡片
+    fun closeAlbumFlight() {
+        val spec = albumFlightSpec ?: return
+        val target = albumCoverIdle[0] ?: albumDefaultTarget()
+        if (target.bottom <= 0f || target.width < 2f) {
+            albumFlightSpec = null
+            return
+        }
+        albumBackTarget = target
+        scope.launch {
+            albumFlight.animateTo(0f, AlbumFlightSpring)
+            if (albumFlightSpec === spec) {
+                albumFlightSpec = null
+                albumBackTarget = null
+            }
+        }
+    }
+
     fun captureHeroStart() {
         if (heroStartBounds == null) {
             heroStartBounds = miniBounds
@@ -200,7 +264,11 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { rootOrigin[0] = it.positionInRoot() }
+    ) {
         NavHost(
             navController = rootNav,
             startDestination = "main",
@@ -210,10 +278,11 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
             popExitTransition = { fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 1.01f) }
         ) {
             composable(route = "main") {
+                CompositionLocalProvider(LocalCoverHandoff provides coverHandoff) {
                 MainShell(
                     graph = graph,
                     playerVm = playerVm,
-                    onAlbumClick = { album -> rootNav.navigate("album/${album.id}") },
+                    onAlbumClick = { album -> openAlbum(album) },
                     onPlaylistClick = { playlist -> rootNav.navigate("playlist/${playlist.id}") },
                     onOpenPlayer = { openPlayer() },
                     miniPlayerHidden = onDetailScreen,
@@ -224,18 +293,25 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                     // 只在播放页存在期间推底栏；关掉后归零，不能把底栏永久顶下去
                     sheetCover = if (sheetVisible) 1f - sheetProgress.value else 0f
                 )
+                }
             }
 
             composable(
                 route = "album/{albumId}",
                 arguments = listOf(navArgument("albumId") { type = NavType.StringType })
             ) {
-                DetailHost(onSelfClose = { rootNav.popBackStack() }) { close ->
+                DetailHost(
+                    onSelfClose = { rootNav.popBackStack() },
+                    heroEntry = albumFlightSpec != null,
+                    onClosing = { closeAlbumFlight() }
+                ) { close ->
                     val vm: AlbumDetailViewModel = viewModel(factory = graph.viewModelFactory)
                     AlbumDetailScreen(
                         vm = vm,
                         onBack = close,
-                        hazeState = rootHazeState
+                        hazeState = rootHazeState,
+                        coverAlpha = { if (albumFlightActive()) 0f else 1f },
+                        onCoverBounds = { albumCoverIdle[0] = it.translate(-rootOrigin[0]) }
                     )
                 }
             }
@@ -254,6 +330,17 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                     )
                 }
             }
+        }
+
+        // 一镜到底：飞行中的专辑封面（页面之上、迷你条之下）
+        albumFlightSpec?.let { spec ->
+            FlyingSquareCover(
+                url = spec.url,
+                imagePx = screenWidthPx.roundToInt(),
+                rect = { lerpRect(spec.rect, albumBackTarget ?: albumDefaultTarget(), albumFlight.value) },
+                cornerPx = { (cardCornerPx * (1f - albumFlight.value)).coerceAtLeast(0f) },
+                alpha = { if (albumFlightActive()) 1f else 0f }
+            )
         }
 
         // 二级界面的迷你控制器（真机反馈：这里也要有播放胶囊；离底留一点气口）
@@ -496,8 +583,13 @@ private fun MainShell(
 @Composable
 private fun DetailHost(
     onSelfClose: () -> Unit,
+    /** 一镜到底打开：页面不侧滑、不缩放，只跟着封面淡入淡出 */
+    heroEntry: Boolean = false,
+    /** 开始关闭时回调（一镜到底用来让封面飞回卡片） */
+    onClosing: () -> Unit = {},
     content: @Composable (close: () -> Unit) -> Unit
 ) {
+    val hero = remember { heroEntry }
     val enter = remember { Animatable(0f) }
     val exit = remember { Animatable(1f) }
     var exiting by remember { mutableStateOf(false) }
@@ -513,6 +605,7 @@ private fun DetailHost(
     fun close() {
         if (exiting) return
         exiting = true
+        onClosing()
         scope.launch {
             exit.animateTo(0f, tween(260, easing = FastOutLinearInEasing))
             onSelfClose()
@@ -528,8 +621,8 @@ private fun DetailHost(
                 val e = enter.value
                 val x = exit.value
                 alpha = e * x
-                translationX = (1f - e) * 64.dp.toPx()
-                val s = 0.96f + 0.04f * e * x
+                translationX = if (hero) 0f else (1f - e) * 64.dp.toPx()
+                val s = if (hero) 1f else 0.96f + 0.04f * e * x
                 scaleX = s
                 scaleY = s
             }
@@ -537,3 +630,5 @@ private fun DetailHost(
         content({ close() })
     }
 }
+
+private val AlbumFlightSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 380f)

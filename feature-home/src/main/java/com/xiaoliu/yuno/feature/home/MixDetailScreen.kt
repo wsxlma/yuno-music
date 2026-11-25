@@ -33,7 +33,10 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,7 +54,11 @@ fun MixDetailScreen(
     onBack: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onPlayAll: (List<Track>, Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** 一镜到底飞行时为 0：顶部大图由共享封面代画，自己先隐身（绘制阶段读，不重组）。 */
+    heroAlpha: () -> Float = { 1f },
+    /** 顶部大图在根坐标里的矩形（位置 + 尺寸，不被滚动裁剪），作为共享封面的终点。 */
+    onHeroBounds: (androidx.compose.ui.geometry.Rect) -> Unit = {}
 ) {
     val palette = rememberArtworkPalette(mix.artworkUrl)
     val theme = com.xiaoliu.yuno.core.ui.theme.ArtworkTheme.from(palette.dominant)
@@ -78,7 +85,16 @@ fun MixDetailScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(382.dp)
+                            .height(MIX_HERO_HEIGHT)
+                            .onGloballyPositioned {
+                                onHeroBounds(
+                                    androidx.compose.ui.geometry.Rect(
+                                        it.positionInRoot(),
+                                        androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat())
+                                    )
+                                )
+                            }
+                            .graphicsLayer { alpha = heroAlpha() }
                     )
                     AsyncImage(
                         model = mix.artworkUrl,

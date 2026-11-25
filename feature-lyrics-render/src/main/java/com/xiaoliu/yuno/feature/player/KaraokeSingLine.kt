@@ -92,26 +92,15 @@ fun KaraokeSingLine(
             val at = Offset(cell.left, cell.top)
             val dim = Color.White.copy(alpha = UNSUNG_ALPHA)
 
-            // 字放大：正在唱 1.0 → CHAR_SCALE 随字内进度生长，已唱锁定。
-            val cs = { q: Float ->
-                if (q >= 1f) CHAR_SCALE else 1f + (CHAR_SCALE - 1f) * q
-            }
+            // 字放大：与亮度解耦，按 SpreadLight.growAt 平滑长大（与竖屏同一曲线）
+            val scale = 1f + (CHAR_SCALE - 1f) * SpreadLight.growAt(pos, c.startMs, c.endMs)
 
             // 光晕层改走 WebView（方法 B），Canvas 只画底子 + 揭示
-            when {
-                p >= 1f -> drawChar(
-                    this, layout, at, cell, Color.White,
-                    cs(1f), 1f, scalePivotY = cell.bottom
-                )
-                p > 0f -> drawChar(
-                    this, layout, at, cell, dim,
-                    cs(p), p, scalePivotY = cell.bottom
-                )
-                else -> drawChar(
-                    this, layout, at, cell, dim,
-                    cs(0f), 0f, scalePivotY = cell.bottom
-                )
-            }
+            drawChar(
+                this, layout, at, cell,
+                if (p >= 1f) Color.White else dim,
+                scale, p, scalePivotY = cell.bottom
+            )
         }
     }
 }
