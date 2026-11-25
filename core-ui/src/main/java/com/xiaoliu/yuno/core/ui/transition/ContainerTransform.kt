@@ -26,27 +26,31 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.max
 
 /**
- * 一镜到底（3.0.6-r）：像桌面图标打开 App。
+ * 一镜到底（3.0.8-r）：像桌面图标打开 App。
  *
- * 3.0.5-r 真机反馈：太快、太廉价；封面先到顶、再像卷轴往下展开，两段接力很生硬。
- * 现在宿主用**线性时间**驱动 0→1，每一层在自己的时间区间里套自己的曲线，彼此重叠：
+ * 3.0.7-r 真机仍嫌生硬，逐条对症：
+ *  * **没有圆角**：旧版 R 角跟着 cover 线性衰减，飞到 70% 就已经是方的。
+ *    现在 R 角**整段都保持卡片圆角**，只在最后 12% 收平（[cornerAt]）。
+ *  * **铺满之前渐变不显示**：旧版下沿要先越过「当前封面底边」才露出下面的东西，
+ *    前半程窗口就只是一张方的封面。现在窗口下沿从第一帧就带一段**提前量**
+ *    （[BOTTOM_LEAD]），封面底下那圈主题渐变始终露在窗口里，封面像"泡"在渐变色里。
+ *  * **刚点会卡一下**：卡顿来自详情页首帧就画一张全屏 40dp 高斯模糊。
+ *    现在宿主通过 [LocalDetailBackdrop] 把 cover 进度透给详情页，
+ *    模糊只在窗口足够大时才挂上（见各页 CollectionHero），起飞那一帧是纯色。
+ *  * **不能打断**：进度是 [androidx.compose.animation.core.Animatable]，
+ *    打开途中返回会从当前值直接反向，不重头播。
  *
- *  打开（620ms）
- *   * 封面外框（左/上/右/封面底边）：时间 0 → 0.70，(0.3, 0, 0, 1) —— 起步柔、落点稳。
- *   * 窗口下沿展开：时间 **0.10** → 0.95 —— 封面刚起飞就开始往下拉，飞到一半已展开约三成。
- *     下沿 = lerp(封面当前底边, 屏幕底, 展开)，始终跟在正在飞的封面下面，不脱节、不露空白。
- *   * 返回键 / 顶部压暗 / 封面底部渐隐：时间 0.35 → 1 —— 起飞那一帧是一张干净的卡片。
- *
- *  返回（560ms，同样重叠倒放）
- *   * 下沿先收（0 → 0.75），返回键 / 压暗 / 渐隐先干脆收掉（0 → 0.45）；
- *   * 封面晚一点开始缩（0.15 → 1），收尾减速落回卡片；落地那一帧窗口 = 卡片矩形，像素一致。
- *
- * 约定：详情页顶部是「满宽 1:1 封面、从页面 y=0 开始」（专辑 / 歌单 / 集合页同一版式）。
+ * 时间轴（宿主用线性时间驱动 0→1，每层在自己的区间里套自己的曲线）：
+ *  打开：封面外框 0→0.72；下沿 0.02→0.95；浮层 0.22→1
+ *  返回：下沿 0→0.70；浮层 0→0.40；封面 0.18→1
  */
 object ContainerTransform {
     private val CoverEase = CubicBezierEasing(0.3f, 0f, 0f, 1f)
     private val UnrollEase = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
     private val RetractEase = CubicBezierEasing(0.4f, 0f, 1f, 1f)
+
+    /** 窗口下沿永远比封面底边多出的距离（占屏高比例）——让主题渐变一直露在窗口里 */
+    private const val BOTTOM_LEAD = 0.16f
 
     /** cover：外框从卡片到满宽；unroll：下沿展开；reveal：浮在封面上的东西 + 封面底部渐隐。 */
     data class Phases(val cover: Float, val unroll: Float, val reveal: Float)
@@ -57,19 +61,26 @@ object ContainerTransform {
         val t = p.coerceIn(0f, 1f)
         return if (!closing) {
             Phases(
-                cover = CoverEase.transform(seg(t, 0f, 0.70f)),
-                unroll = UnrollEase.transform(seg(t, 0.10f, 0.95f)),
-                reveal = FastOutSlowInEasing.transform(seg(t, 0.35f, 1f))
+                cover = CoverEase.transform(seg(t, 0f, 0.72f)),
+                unroll = UnrollEase.transform(seg(t, 0.02f, 0.95f)),
+                reveal = FastOutSlowInEasing.transform(seg(t, 0.22f, 1f))
             )
         } else {
             val u = 1f - t
             Phases(
-                cover = 1f - CoverEase.transform(seg(u, 0.15f, 1f)),
-                unroll = 1f - UnrollEase.transform(seg(u, 0f, 0.75f)),
-                reveal = 1f - RetractEase.transform(seg(u, 0f, 0.45f))
+                cover = 1f - CoverEase.transform(seg(u, 0.18f, 1f)),
+                unroll = 1f - UnrollEase.transform(seg(u, 0f, 0.70f)),
+                reveal = 1f - RetractEase.transform(seg(u, 0f, 0.40f))
             )
         }
     }
+
+    /**
+     * 卡片圆角：整段飞行都保持 [cardCorner]，只在落地前最后 12% 收平。
+     * 旧版按 cover 线性衰减 → 一半路程就方了，看着"没有圆角"。
+     */
+    fun cornerAt(cover: Float, cardCorner: Float): Float =
+        cardCorner * (1f - FastOutSlowInEasing.transform(seg(cover, 0.88f, 1f)))
 
     /** 页面缩放起点：封面（边长 = 页宽）刚好以 Crop 方式铺满卡片。 */
     fun startScale(card: Rect, pageWidth: Float): Float =
@@ -77,7 +88,12 @@ object ContainerTransform {
 
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
-    /** 裁剪窗（宿主坐标）。下沿不超出当前缩放后的页面底边，也不高于封面底边。 */
+    /**
+     * 裁剪窗（宿主坐标）。
+     *
+     * 下沿 = 当前封面底边 + 一段提前量（随展开收成 0），并夹在「当前缩放后的页面底边」
+     * 以内 —— 所以窗口里永远有内容，不会露出黑底；封面下方那圈渐变也一直在。
+     */
     fun window(card: Rect, w: Float, h: Float, ph: Phases): Rect {
         val c = ph.cover
         val s0 = startScale(card, w)
@@ -85,13 +101,22 @@ object ContainerTransform {
         val ty = (card.center.y - s0 * w / 2f) * (1f - c)
         val pageBottom = ty + sc * h
         val coverBottom = lerp(card.bottom, w, c)
-        val bottom = minOf(lerp(coverBottom, h, ph.unroll), pageBottom).coerceAtLeast(coverBottom)
+        val lead = (h * BOTTOM_LEAD) * (1f - c)
+        val bottom = (coverBottom + lead * ph.unroll)
+            .coerceAtMost(pageBottom)
+            .coerceAtLeast(coverBottom)
         return Rect(lerp(card.left, 0f, c), lerp(card.top, 0f, c), lerp(card.right, w, c), bottom)
     }
 }
 
 /** 详情页里「浮在封面上」的东西读这个进度：0 = 只剩干净的封面，1 = 全部就位。 */
 val LocalDetailReveal = staticCompositionLocalOf<() -> Float> { { 1f } }
+
+/**
+ * 封面铺开的进度（= [ContainerTransform.Phases.cover]）。详情页用它决定
+ * **什么时候才挂高斯模糊**：起飞那一帧就画全屏 40dp 模糊是"点下去卡一下"的主因。
+ */
+val LocalDetailBackdrop = staticCompositionLocalOf<() -> Float> { { 1f } }
 
 /** 跟着 [LocalDetailReveal] 淡入并轻微上移（绘制阶段读，不重组）。 */
 fun Modifier.detailReveal(): Modifier = composed {
@@ -107,6 +132,9 @@ private class WindowShape(private val rect: Rect, private val corner: Float) : S
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
         Outline.Rounded(RoundRect(rect, CornerRadius(corner, corner)))
 }
+
+/** 宿主坐标里的一扇圆角窗（播放页 sheet 与详情页共用同一套形状）。 */
+fun windowShape(rect: Rect, cornerPx: Float): Shape = WindowShape(rect, cornerPx)
 
 /**
  * 详情页的容器变换宿主。[origin] = 被点卡片在本宿主坐标里的矩形；null 时退化为轻微侧滑 + 渐显。
@@ -127,7 +155,13 @@ fun ContainerTransformBox(
     val reveal = remember(origin) {
         if (origin == null) ({ 1f }) else ({ ContainerTransform.phases(progress(), closing()).reveal })
     }
-    CompositionLocalProvider(LocalDetailReveal provides reveal) {
+    val backdrop = remember(origin) {
+        if (origin == null) ({ 1f }) else ({ ContainerTransform.phases(progress(), closing()).cover })
+    }
+    CompositionLocalProvider(
+        LocalDetailReveal provides reveal,
+        LocalDetailBackdrop provides backdrop
+    ) {
         Box(
             modifier
                 .fillMaxSize()
@@ -145,11 +179,11 @@ fun ContainerTransformBox(
                     }
                     val ph = ContainerTransform.phases(p, closing())
                     val win = ContainerTransform.window(o, size.width, size.height, ph)
-                    val corner = cornerPx * (1f - ph.cover) + cornerPx * back
+                    val corner = ContainerTransform.cornerAt(ph.cover, cornerPx) + cornerPx * back
                     shape = WindowShape(win, corner)
                     clip = true
                     // 飞行时给一点浮起感，落地时收回 0（与卡片一致）
-                    shadowElevation = 12.dp.toPx() * (1f - ph.cover) * ph.cover * 4f
+                    shadowElevation = 10.dp.toPx() * (1f - ph.cover) * ph.cover * 4f
                     val s = 1f - 0.1f * back
                     scaleX = s
                     scaleY = s

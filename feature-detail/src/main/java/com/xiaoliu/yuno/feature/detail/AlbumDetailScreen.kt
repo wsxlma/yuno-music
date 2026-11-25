@@ -1,5 +1,6 @@
 package com.xiaoliu.yuno.feature.detail
 
+import com.xiaoliu.yuno.core.ui.transition.HeroBackdropImage
 import com.xiaoliu.yuno.core.ui.transition.LocalDetailReveal
 import com.xiaoliu.yuno.core.ui.transition.detailReveal
 import androidx.compose.ui.unit.toSize
@@ -185,18 +186,7 @@ private fun CollectionHero(
                 .height(coverSize + 48.dp)
                 .clipToBounds()
         ) {
-            AsyncImage(
-                model = artworkUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = 1.3f
-                        scaleY = 1.3f
-                    }
-                    .blur(40.dp)
-            )
+            HeroBackdropImage(artworkUrl, Modifier.fillMaxSize())
             Box(
                 Modifier
                     .fillMaxSize()

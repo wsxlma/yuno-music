@@ -3,6 +3,7 @@ package com.xiaoliu.yuno.core.ui.component
 import androidx.compose.ui.graphics.graphicsLayer
 import com.xiaoliu.yuno.core.ui.transition.LocalCoverHandoff
 import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Rect
@@ -82,6 +83,10 @@ fun ArtworkImage(
     AsyncImage(
         model = url,
         contentDescription = null,
+        // 3.0.8-r：默认 ContentScale.Fit 会把瘦长封面（魔杰座这种）左右留黑条，
+        // 而详情页大图用的是 Crop → 收回落位时「被裁成正方形 → 跳变回细长」。
+        // 统一 Crop，卡片与一镜到底首尾同一张裁法。
+        contentScale = ContentScale.Crop,
         modifier = base.background(ArtworkPlaceholder)
     )
 }
