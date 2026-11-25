@@ -1,6 +1,7 @@
 package com.xiaoliu.yuno.nav
 
 import com.xiaoliu.yuno.core.ui.transition.ContainerTransform
+import com.xiaoliu.yuno.core.ui.transition.windowShape
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.core.LinearEasing
 import com.xiaoliu.yuno.core.ui.transition.ContainerTransformBox
@@ -338,26 +339,47 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
             val startHeight = start?.height ?: with(density) { 64.dp.toPx() }
             val startLeft = start?.left ?: (screenWidthPx - startWidth) / 2f
             val startTop = start?.top ?: (screenHeightPx - startHeight - with(density) { 96.dp.toPx() })
+            // 3.0.8-r：真机「拉开很难看、有形变」的根因是**非等比缩放**——
+            //   scaleX 从 0.95 起、scaleY 从 0.08 起，整页被压扁再抻开。
+            // 现在只做两件事：① 等比缩放（只跟宽度，0.95→1）；② 一扇从迷你胶囊
+            //   长到全屏的圆角窗（clip），内容只在窗里露出来。没有拉伸、没有形变。
+            val s0 = (startWidth / screenWidthPx).coerceIn(0.2f, 1f)
+            val sc = s0 + (1f - s0) * p
+            val win = Rect(
+                startLeft * (1f - p),
+                startTop * (1f - p),
+                startLeft + startWidth + (screenWidthPx - startLeft - startWidth) * p,
+                startTop + startHeight + (screenHeightPx - startTop - startHeight) * p
+            )
+            val cornerPx = with(density) { 26.dp.toPx() } * (1f - p * p * (3f - 2f * p))
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        // p: 1 = 完全嵌回迷你胶囊，0 = 全屏。整个过程是同一个连续变换，
-                        // 没有淡入淡出换页，所以是一镜到底。
-                        translationX = p * startLeft
-                        translationY = p * startTop
-                        scaleX = 1f + (startWidth / screenWidthPx - 1f) * p
-                        scaleY = 1f + (startHeight / screenHeightPx - 1f) * p
-                        transformOrigin = TransformOrigin(0f, 0f)
+                        shape = windowShape(win, cornerPx)
+                        clip = true
                     }
-                    .clip(RoundedCornerShape((26f * p).dp))
             ) {
-                FullPlayerScreen(
-                    vm = playerVm,
-                    onClose = { closePlayer() },
-                    modifier = Modifier.fillMaxSize(),
-                    heroProgress = p
-                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            scaleX = sc
+                            scaleY = sc
+                            translationX = startLeft * (1f - p)
+                            translationY = startTop * (1f - p)
+                        }
+                ) {
+                    FullPlayerScreen(
+                        vm = playerVm,
+                        onClose = { closePlayer() },
+                        modifier = Modifier.fillMaxSize(),
+                        // 页面自身的淡入/封面交接仍按 p 走（收起态整页透明，
+                        // 露出下面的迷你胶囊；封面由根层的共享封面接力）
+                        heroProgress = p
+                    )
+                }
             }
         }
 

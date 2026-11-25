@@ -128,6 +128,58 @@ fun rememberArtworkPalette(artworkUrl: String?): ArtworkPalette {
     return palette
 }
 
+/**
+ * 3.0.8-r：多张封面混合出的色板（主页「最近七天最常听」那张卡的背景）。
+ *
+ * 卡上的三张圆形封面各自取色，再按面积合并 —— 背景的色谱就来自这几张图本身，
+ * 不再是写死的墨绿。[urls] 去重后最多取 4 张，全部走 Coil 的 160px 缩略图缓存，
+ * 与圆图共用同一次解码，几乎不额外联网。
+ */
+@Composable
+fun rememberMergedPalette(urls: List<String>): ArtworkPalette {
+    val appContext = LocalContext.current.applicationContext
+    val loader = remember { SingletonImageLoader.get(appContext) }
+    val key = remember(urls) { urls.filter { it.isNotBlank() }.distinct().take(4).joinToString("|") }
+    var palette by remember(key) { mutableStateOf(ArtworkPalette.Fallback) }
+
+    LaunchedEffect(key) {
+        if (key.isBlank()) {
+            palette = ArtworkPalette.Fallback
+            return@LaunchedEffect
+        }
+        palette = withContext(Dispatchers.IO) {
+            val parts = key.split("|").mapNotNull { extractPalette(appContext, loader, it) }
+            merge(parts)
+        } ?: ArtworkPalette.Fallback
+    }
+    return palette
+}
+
+/** 几张封面按等权合并：色块累加权重后归一化，角色色取第一张（面积最大的封面）的。 */
+private fun merge(parts: List<ArtworkPalette>): ArtworkPalette? {
+    if (parts.isEmpty()) return null
+    if (parts.size == 1) return parts[0]
+    val share = 1f / parts.size
+    val acc = LinkedHashMap<Int, Float>()
+    parts.forEach { p ->
+        p.flowingSwatches().forEach { s ->
+            val key = s.color.toArgb()
+            acc[key] = (acc[key] ?: 0f) + s.weight * share
+        }
+    }
+    val total = acc.values.sum().coerceAtLeast(1e-6f)
+    val merged = acc.entries
+        .sortedByDescending { it.value }
+        .take(4)
+        .map { WeightedSwatch(Color(it.key), (it.value / total).coerceAtLeast(0.05f)) }
+        .let { list ->
+            val sum = list.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1e-6f)
+            list.map { it.copy(weight = it.weight / sum) }
+        }
+    val head = parts[0]
+    return head.copy(swatches = merged)
+}
+
 private suspend fun extractPalette(
     context: Context,
     loader: ImageLoader,

@@ -88,6 +88,8 @@ import com.xiaoliu.yuno.core.model.Playlist
 import com.xiaoliu.yuno.core.ui.component.AlbumCard
 import com.xiaoliu.yuno.core.ui.component.ArtworkImage
 import com.xiaoliu.yuno.core.ui.component.CollapsingHeader
+import com.xiaoliu.yuno.core.ui.component.FlowingPaletteBackground
+import com.xiaoliu.yuno.core.ui.component.rememberMergedPalette
 import com.xiaoliu.yuno.core.ui.component.GlassChip
 import com.xiaoliu.yuno.core.ui.component.GlassSurface
 import com.xiaoliu.yuno.core.ui.component.TrackCard
@@ -387,6 +389,13 @@ private fun WeeklyListenCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) 
     var bounds by remember { androidx.compose.runtime.mutableStateOf(Rect.Zero) }
     Column {
         SectionTitle(mix.title)
+        // 背景色谱来自卡上这三张封面本身（3.0.8-r），不再写死墨绿
+        val artUrls = remember(mix) {
+            (listOfNotNull(mix.artworkUrl) + mix.tracks.take(3).mapNotNull { it.artworkUrl })
+                .distinct()
+                .take(3)
+        }
+        val palette = rememberMergedPalette(artUrls)
         Box(
             Modifier
                 .padding(horizontal = 20.dp)
@@ -394,28 +403,45 @@ private fun WeeklyListenCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) 
                 .height(156.dp)
                 .onGloballyPositioned { bounds = Rect(it.positionInRoot(), it.size.toSize()) }
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFF1D4B3E))
                 .clickable { onMixClick(mix, bounds) }
         ) {
-            // 右侧两枚圆形封面，部分出血，模仿 Cirro 的拼贴感
+            // 流动颜料底（复用歌词页那套面积加权背景，卡小、色团少，开销很低）
+            FlowingPaletteBackground(
+                palette = palette,
+                modifier = Modifier.fillMaxSize(),
+                speedFactor = 0.55f,
+                scrimAlpha = 0.18f,
+                blurRadius = 18.dp
+            )
+            // 右侧三枚圆形封面，部分出血，模仿 Cirro 的拼贴感
             AsyncImage(
-                model = mix.tracks.getOrNull(1)?.artworkUrl ?: mix.artworkUrl,
+                model = artUrls.getOrNull(0) ?: mix.artworkUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .offset(x = 30.dp, y = (-26).dp)
-                    .size(122.dp)
+                    .offset(x = 34.dp, y = (-28).dp)
+                    .size(112.dp)
                     .clip(CircleShape)
             )
             AsyncImage(
-                model = mix.artworkUrl,
+                model = artUrls.getOrNull(1) ?: mix.artworkUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .offset(x = (-72).dp, y = 40.dp)
-                    .size(76.dp)
+                    .offset(x = (-84).dp, y = 40.dp)
+                    .size(84.dp)
+                    .clip(CircleShape)
+            )
+            AsyncImage(
+                model = artUrls.getOrNull(2) ?: mix.artworkUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .offset(x = (-30).dp, y = (-52).dp)
+                    .size(58.dp)
                     .clip(CircleShape)
             )
             Column(
