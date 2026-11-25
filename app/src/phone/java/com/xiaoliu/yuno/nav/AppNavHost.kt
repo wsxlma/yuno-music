@@ -1,11 +1,11 @@
 package com.xiaoliu.yuno.nav
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.EnterTransition
 import com.xiaoliu.yuno.core.ui.transition.LocalCoverHandoff
-import com.xiaoliu.yuno.core.ui.transition.FlyingSquareCover
 import com.xiaoliu.yuno.core.ui.transition.CoverHandoff
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.geometry.lerp as lerpRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.fadeIn
@@ -145,60 +145,21 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
     val sheetTravelPx = with(density) { 260.dp.toPx() }
 
-    // ── 一镜到底：专辑卡 → 专辑页（3.0.2-r）──────────────────────────
-    // 卡片点下时把封面矩形交给 coverHandoff；这里画一张方形飞行封面，
-    // 从卡片位置放大到专辑页顶部，返回时从专辑页封面最后的位置沿原路飞回。
+    // ── 一镜到底（3.0.4-r：整页缩放，对照 Cirro）────────────────────────
+    // 旧版是「封面单独飞 + 页面淡出 + 主页淡入」三条曲线各走各的，返回时两头顿、中间全黑。
+    // 现在详情页整页就是一张卡：从被点卡片的矩形按比例放大到全屏，返回沿同一条进度缩回去。
+    // 卡片点下时把矩形交给 coverHandoff；打开详情页时取出来，作为这一页的起点。
     val coverHandoff = remember { CoverHandoff() }
-    val albumFlight = remember { Animatable(0f) }
-    var albumFlightSpec by remember { mutableStateOf<CoverHandoff.Offer?>(null) }
-    var albumBackTarget by remember { mutableStateOf<Rect?>(null) }
-    // 以下只在点击/关闭时读：普通容器存，滚动时不触发整页重组
     val rootOrigin = remember { arrayOf(Offset.Zero) }
-    val albumCoverIdle = remember { arrayOf<Rect?>(null) }
-    val cardCornerPx = with(density) { 24.dp.toPx() }
+    // 只在打开那一刻写、详情页首次组合时读一次：普通容器，不触发重组
+    val pendingOrigin = remember { arrayOf<Rect?>(null) }
 
-    // 专辑页顶部封面的默认位置：满宽方图，紧贴状态栏下方（与 CollectionHero 同一版式）
-    fun albumDefaultTarget(): Rect = Rect(0f, 0f, screenWidthPx, screenWidthPx)
-
-    fun albumFlightActive(): Boolean =
-        albumFlightSpec != null &&
-            (albumFlight.isRunning || albumFlight.value < 0.999f || albumBackTarget != null)
-
-    fun openAlbum(album: Album) {
-        val offer = coverHandoff.take(album.id)
-        if (offer == null) {
-            albumFlightSpec = null
-            albumBackTarget = null
-            rootNav.navigate("album/${album.id}")
-            return
-        }
-        albumCoverIdle[0] = null
-        albumBackTarget = null
-        scope.launch {
-            albumFlight.snapTo(0f)
-            albumFlightSpec = offer.copy(rect = offer.rect.translate(-rootOrigin[0]))
-            rootNav.navigate("album/${album.id}")
-            albumFlight.animateTo(1f, AlbumFlightSpring)
-        }
+    fun openDetail(route: String, key: String) {
+        pendingOrigin[0] = coverHandoff.take(key)?.rect?.translate(-rootOrigin[0])
+        rootNav.navigate(route)
     }
 
-    // 关闭：封面已被滚出屏幕就不飞，只淡出；否则从当前位置飞回卡片
-    fun closeAlbumFlight() {
-        val spec = albumFlightSpec ?: return
-        val target = albumCoverIdle[0] ?: albumDefaultTarget()
-        if (target.bottom <= 0f || target.width < 2f) {
-            albumFlightSpec = null
-            return
-        }
-        albumBackTarget = target
-        scope.launch {
-            albumFlight.animateTo(0f, AlbumFlightSpring)
-            if (albumFlightSpec === spec) {
-                albumFlightSpec = null
-                albumBackTarget = null
-            }
-        }
-    }
+    fun openAlbum(album: Album) = openDetail("album/${album.id}", album.id)
 
     fun captureHeroStart() {
         if (heroStartBounds == null) {
@@ -271,10 +232,13 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
         NavHost(
             navController = rootNav,
             startDestination = "main",
-            enterTransition = { fadeIn(tween(260)) + scaleIn(tween(260), initialScale = 0.985f) },
-            exitTransition = { fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 1.006f) },
-            popEnterTransition = { fadeIn(tween(240)) + scaleIn(tween(240), initialScale = 0.99f) },
-            popExitTransition = { fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 1.01f) }
+            // 3.0.4-r：真正的转场由 DetailHost 的整页缩放驱动；这里的淡入淡出几乎不改透明度，
+            // 只用来让「下面那一页」在动画期间保持组合 —— 打开时主页留在底下，
+            // 返回时立刻退栈、主页原地就在（不淡入不缩放），详情页留着播完缩回。
+            enterTransition = { DetailEnter },
+            exitTransition = { DetailKeepUnder },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { DetailPopExit }
         ) {
             composable(route = "main") {
                 CompositionLocalProvider(LocalCoverHandoff provides coverHandoff) {
@@ -282,7 +246,7 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                     graph = graph,
                     playerVm = playerVm,
                     onAlbumClick = { album -> openAlbum(album) },
-                    onPlaylistClick = { playlist -> rootNav.navigate("playlist/${playlist.id}") },
+                    onPlaylistClick = { playlist -> openDetail("playlist/${playlist.id}", playlist.id) },
                     onOpenPlayer = { openPlayer() },
                     miniPlayerHidden = onDetailScreen,
                     onMiniDrag = onMiniDrag,
@@ -299,18 +263,13 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                 route = "album/{albumId}",
                 arguments = listOf(navArgument("albumId") { type = NavType.StringType })
             ) {
-                DetailHost(
-                    onSelfClose = { rootNav.popBackStack() },
-                    heroEntry = albumFlightSpec != null,
-                    onClosing = { closeAlbumFlight() }
-                ) { close ->
+                val origin = remember { pendingOrigin[0].also { pendingOrigin[0] = null } }
+                DetailHost(onSelfClose = { rootNav.popBackStack() }, origin = origin) { close ->
                     val vm: AlbumDetailViewModel = viewModel(factory = graph.viewModelFactory)
                     AlbumDetailScreen(
                         vm = vm,
                         onBack = close,
-                        hazeState = rootHazeState,
-                        coverAlpha = { if (albumFlightActive()) 0f else 1f },
-                        onCoverBounds = { albumCoverIdle[0] = it.translate(-rootOrigin[0]) }
+                        hazeState = rootHazeState
                     )
                 }
             }
@@ -320,7 +279,8 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                 route = "playlist/{playlistId}",
                 arguments = listOf(navArgument("playlistId") { type = NavType.StringType })
             ) {
-                DetailHost(onSelfClose = { rootNav.popBackStack() }) { close ->
+                val origin = remember { pendingOrigin[0].also { pendingOrigin[0] = null } }
+                DetailHost(onSelfClose = { rootNav.popBackStack() }, origin = origin) { close ->
                     val vm: PlaylistDetailViewModel = viewModel(factory = graph.viewModelFactory)
                     PlaylistDetailScreen(
                         vm = vm,
@@ -329,17 +289,6 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                     )
                 }
             }
-        }
-
-        // 一镜到底：飞行中的专辑封面（页面之上、迷你条之下）
-        albumFlightSpec?.let { spec ->
-            FlyingSquareCover(
-                url = spec.url,
-                imagePx = screenWidthPx.roundToInt(),
-                rect = { lerpRect(spec.rect, albumBackTarget ?: albumDefaultTarget(), albumFlight.value) },
-                cornerPx = { (cardCornerPx * (1f - albumFlight.value)).coerceAtLeast(0f) },
-                alpha = { if (albumFlightActive()) 1f else 0f }
-            )
         }
 
         // 二级界面的迷你控制器（真机反馈：这里也要有播放胶囊；离底留一点气口）
@@ -581,52 +530,76 @@ private fun MainShell(
 @Composable
 private fun DetailHost(
     onSelfClose: () -> Unit,
-    /** 一镜到底打开：页面不侧滑、不缩放，只跟着封面淡入淡出 */
-    heroEntry: Boolean = false,
-    /** 开始关闭时回调（一镜到底用来让封面飞回卡片） */
-    onClosing: () -> Unit = {},
+    /** 被点卡片在根坐标里的矩形；null = 没有来源卡片，走轻微侧滑 + 渐显 */
+    origin: Rect? = null,
     content: @Composable (close: () -> Unit) -> Unit
 ) {
-    val hero = remember { heroEntry }
-    val enter = remember { Animatable(0f) }
-    val exit = remember { Animatable(1f) }
-    var exiting by remember { mutableStateOf(false) }
+    val p = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
-        enter.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(300, easing = FastOutLinearInEasing)
-        )
+        p.animateTo(1f, tween(DETAIL_OPEN_MS, easing = EmphasizedDecelerate))
     }
 
     fun close() {
-        if (exiting) return
-        exiting = true
-        onClosing()
-        scope.launch {
-            exit.animateTo(0f, tween(260, easing = FastOutLinearInEasing))
-            onSelfClose()
-        }
+        if (closing) return
+        closing = true
+        // 先退栈：主页立刻回到底下（popEnter = None），本页靠 popExit 留在上面播完缩回。
+        // 中间不再有「两边都不在」的那段黑屏。
+        onSelfClose()
+        scope.launch { p.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = EmphasizedDecelerate)) }
     }
 
-    BackHandler(onBack = { close() })
+    BackHandler(enabled = !closing) { close() }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                val e = enter.value
-                val x = exit.value
-                alpha = e * x
-                translationX = if (hero) 0f else (1f - e) * 64.dp.toPx()
-                val s = if (hero) 1f else 0.96f + 0.04f * e * x
-                scaleX = s
-                scaleY = s
-            }
-    ) {
-        content({ close() })
+    Box(Modifier.fillMaxSize()) {
+        // 底下的主页随页面长大轻微压暗，给一点纵深
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = p.value }
+                .background(Color.Black.copy(alpha = 0.32f))
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val t = p.value
+                    val o = origin
+                    if (o != null && size.width > 0f) {
+                        // 等比缩放：卡片宽 → 屏宽，左上角从卡片位置移到 (0,0)。卡片是方是长都一样。
+                        val s0 = (o.width / size.width).coerceIn(0.05f, 1f)
+                        val sc = s0 + (1f - s0) * t
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = sc
+                        scaleY = sc
+                        translationX = o.left * (1f - t)
+                        translationY = o.top * (1f - t)
+                        // 圆角在缩放前的坐标里算，视觉上从卡片圆角平滑收到 0
+                        shape = RoundedCornerShape((DETAIL_CARD_CORNER.toPx() * (1f - t) / sc).coerceAtLeast(0f))
+                        clip = true
+                        alpha = (t / 0.12f).coerceIn(0f, 1f)
+                    } else {
+                        alpha = t
+                        translationX = (1f - t) * 64.dp.toPx()
+                        val sc = 0.96f + 0.04f * t
+                        scaleX = sc
+                        scaleY = sc
+                    }
+                }
+        ) {
+            content({ close() })
+        }
     }
 }
 
-private val AlbumFlightSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 380f)
+private const val DETAIL_OPEN_MS = 420
+private const val DETAIL_CLOSE_MS = 380
+private val DETAIL_CARD_CORNER = 24.dp
+private val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+
+// 透明度几乎不变的「占时」转场：真正的动画在 DetailHost 里
+private val DetailEnter = fadeIn(tween(DETAIL_OPEN_MS), initialAlpha = 0.999f)
+private val DetailKeepUnder = fadeOut(tween(DETAIL_OPEN_MS + 40), targetAlpha = 0.999f)
+private val DetailPopExit = fadeOut(tween(DETAIL_CLOSE_MS + 40), targetAlpha = 0.999f)

@@ -1,5 +1,17 @@
 package com.xiaoliu.yuno.feature.detail
 
+import coil3.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import com.xiaoliu.yuno.core.ui.formatDuration
 import androidx.compose.foundation.clickable
@@ -77,13 +89,16 @@ fun PlaylistDetailScreen(
             .fillMaxSize()
             .hazeSource(hazeState)
     ) {
-        // 氛围底：封面主色 → 黑（与专辑详情一致）
+        // 3.0.4-r：底色与专辑页同一套取色（封面底部种子 + 深色档降饱和）
+        val pageTheme = com.xiaoliu.yuno.core.ui.theme.ArtworkTheme.from(palette.edge)
         Box(
             Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(palette.dominant.copy(alpha = 0.38f), YunoInk)
+                        0f to pageTheme.backgroundTop,
+                        0.5f to pageTheme.background,
+                        1f to YunoInk
                     )
                 )
         )
@@ -94,15 +109,20 @@ fun PlaylistDetailScreen(
             // 否则最后一首歌会被控制器永久挡住、点不到
             contentPadding = PaddingValues(bottom = 140.dp)
         ) {
-            item(key = "back") { PldBackRow(onBack, hazeState) }
+            item(key = "hero") {
+                PldHero(
+                    artworkUrl = detail?.playlist?.artworkUrl.orEmpty(),
+                    theme = pageTheme.background,
+                    onBack = onBack,
+                    hazeState = hazeState
+                )
+            }
 
             item(key = "head") {
-                PldHeadSection(
-                    artworkUrl = detail?.playlist?.artworkUrl.orEmpty(),
+                PldTitleBlock(
                     title = detail?.playlist?.name.orEmpty(),
                     curator = detail?.playlist?.curator.orEmpty(),
-                    meta = buildPlaylistMeta(state),
-                    hazeState = hazeState
+                    meta = buildPlaylistMeta(state)
                 )
             }
 
@@ -133,94 +153,138 @@ fun PlaylistDetailScreen(
     }
 }
 
+/**
+ * 歌单页顶部（3.0.4-r，与专辑页 / 集合页同一版式）。
+ * 封面满宽 1:1 从屏幕最顶开始（状态栏图标浮在图上）；底下同图放大重模糊 + 主题色渐变；
+ * 清晰封面底部 30% 用 DstIn 渐隐进模糊底。替换掉旧版中间那个圆角方框 + 玻璃信息卡。
+ */
 @Composable
-private fun PldBackRow(onBack: () -> Unit, hazeState: HazeState) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = 14.dp, top = 12.dp)
-    ) {
-        GlassIconButton(
-            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onClick = onBack,
-            hazeState = hazeState
-        )
+private fun PldHero(
+    artworkUrl: String,
+    theme: Color,
+    onBack: () -> Unit,
+    hazeState: HazeState
+) {
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val coverSize = maxWidth
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(coverSize + 48.dp)
+                .clipToBounds()
+        ) {
+            AsyncImage(
+                model = artworkUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.3f
+                        scaleY = 1.3f
+                    }
+                    .blur(40.dp)
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to theme.copy(alpha = 0.30f),
+                            0.55f to theme.copy(alpha = 0.55f),
+                            0.85f to theme.copy(alpha = 0.92f),
+                            1f to theme
+                        )
+                    )
+            )
+            Box(
+                Modifier
+                    .size(coverSize)
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Black,
+                                0.70f to Color.Black,
+                                1f to Color.Transparent
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+            ) {
+                AsyncImage(
+                    model = artworkUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(statusTop + 56.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.42f),
+                            1f to Color.Transparent
+                        )
+                    )
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 14.dp, top = 12.dp)
+            ) {
+                GlassIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    onClick = onBack,
+                    hazeState = hazeState
+                )
+            }
+        }
     }
 }
 
-@OptIn(ExperimentalHazeApi::class)
 @Composable
-private fun PldHeadSection(
-    artworkUrl: String,
-    title: String,
-    curator: String,
-    meta: String,
-    hazeState: HazeState
-) {
+private fun PldTitleBlock(title: String, curator: String, meta: String) {
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 28.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        ArtworkImage(
-            url = artworkUrl,
-            modifier = Modifier
-                .size(204.dp)
-                .shadow(
-                    elevation = 26.dp,
-                    shape = RoundedCornerShape(26.dp),
-                    clip = false,
-                    ambientColor = Color.Black.copy(alpha = 0.5f),
-                    spotColor = Color.Black.copy(alpha = 0.6f)
-                ),
-            shape = RoundedCornerShape(26.dp)
+        Text(
+            text = title,
+            color = Color.White,
+            fontSize = MaterialTheme.typography.headlineSmall.fontSize,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
         )
-        Spacer(Modifier.height(30.dp))
-
-        // 液态玻璃信息卡（与专辑详情同款）
-        val cardShape = RoundedCornerShape(26.dp)
-        val cardStyle = rememberLiquidGlassStyle(shape = cardShape)
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .hazeGlass(
-                    input = HazeInput.Backdrop(hazeState),
-                    style = cardStyle
-                )
-                .padding(horizontal = 18.dp, vertical = 16.dp)
-        ) {
+        if (curator.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
             Text(
-                text = title,
-                color = Color.White,
-                fontSize = MaterialTheme.typography.headlineSmall.fontSize,
-                fontWeight = FontWeight.Bold,
+                text = curator,
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = MaterialTheme.typography.bodyLarge.fontSize,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth()
             )
-            if (curator.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = curator,
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = MaterialTheme.typography.bodyLarge.fontSize,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (meta.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = meta,
-                    color = Color.White.copy(alpha = 0.45f),
-                    fontSize = MaterialTheme.typography.bodySmall.fontSize,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+        }
+        if (meta.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = meta,
+                color = Color.White.copy(alpha = 0.5f),
+                fontSize = MaterialTheme.typography.bodySmall.fontSize,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

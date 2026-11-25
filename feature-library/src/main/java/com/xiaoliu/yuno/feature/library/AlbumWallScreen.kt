@@ -1,5 +1,10 @@
 package com.xiaoliu.yuno.feature.library
 
+import com.xiaoliu.yuno.core.ui.transition.LocalCoverHandoff
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -149,7 +154,9 @@ fun AlbumWallScreen(
 
         // 入场波次（照 Folia 的 entrance wave）：进页面后 900ms 内，卡片按离左上角的
         // 距离依次淡入 + 从下方浮起；之后新滚出来的卡片直接显示，不再播。
-        var entranceDone by remember { mutableStateOf(false) }
+        // 3.0.4-r：rememberSaveable —— 从详情页返回时墙会重建，入场波次不能再播一遍（会和缩回的卡片撞在一起）
+        var entranceDone by rememberSaveable { mutableStateOf(false) }
+        val handoff = LocalCoverHandoff.current
         var entranceStart by remember { mutableLongStateOf(0L) }
         LaunchedEffect(Unit) {
             entranceStart = System.currentTimeMillis()
@@ -282,10 +289,17 @@ fun AlbumWallScreen(
                             (steps * 26f).roundToInt().coerceIn(0, 420).toLong()
                         },
                         onSelect = { vm.select(card.slot) },
-                        onLongPress = {
+                        onLongPress = { rect ->
+                            // 3.0.4-r 一镜到底：整页从这张格子按比例长出来（长条、巨卡都一样）
                             when (val it = card.item) {
-                                is WallItem.AlbumTile -> onAlbumDetail(it.album)
-                                is WallItem.PlaylistTile -> onPlaylistDetail(it.playlist)
+                                is WallItem.AlbumTile -> {
+                                    handoff?.offer(it.album.id, rect, it.album.artworkUrl.orEmpty())
+                                    onAlbumDetail(it.album)
+                                }
+                                is WallItem.PlaylistTile -> {
+                                    handoff?.offer(it.playlist.id, rect, it.playlist.artworkUrl.orEmpty())
+                                    onPlaylistDetail(it.playlist)
+                                }
                             }
                         }
                     )
@@ -722,9 +736,12 @@ private fun WallCard(
     /** >=0 时播放入场动画（延迟毫秒数）；-1 = 直接显示 */
     entranceDelayMs: Long,
     onSelect: () -> Unit,
-    onLongPress: () -> Unit
+    /** 长按打开详情：参数是本格子在根坐标里的矩形（一镜到底的起点） */
+    onLongPress: (Rect) -> Unit
 ) {
     val density = LocalDensity.current
+    // 只在长按那一刻读：普通容器，拖墙时不触发重组
+    val rootRect = remember { arrayOf(Rect.Zero) }
     val width: Dp = with(density) { widthPx.toDp() }
     val cardH: Dp = with(density) { heightPx.toDp() }
 
@@ -761,12 +778,13 @@ private fun WallCard(
                 alpha = entrance.value
                 translationY = (1f - entrance.value) * 28.dp.toPx()
             }
+            .onGloballyPositioned { rootRect[0] = Rect(it.positionInRoot(), it.size.toSize()) }
             .clip(RoundedCornerShape(2.dp))
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onSelect,
-                onLongClick = onLongPress
+                onLongClick = { onLongPress(rootRect[0]) }
             )
     ) {
         // 统一封面绘制：横图完整显示 + 上下模糊延伸（永不切字），竖图按重心裁

@@ -1,5 +1,13 @@
 package com.xiaoliu.yuno.feature.home
 
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -74,59 +82,87 @@ fun MixDetailScreen(
             contentPadding = PaddingValues(bottom = 160.dp)
         ) {
             item(key = "hero") {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(430.dp)
-                ) {
-                    AsyncImage(
-                        model = mix.artworkUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(MIX_HERO_HEIGHT)
-                            .onGloballyPositioned {
-                                onHeroBounds(
-                                    androidx.compose.ui.geometry.Rect(
-                                        it.positionInRoot(),
-                                        androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat())
-                                    )
-                                )
-                            }
-                            .graphicsLayer { alpha = heroAlpha() }
-                    )
-                    AsyncImage(
-                        model = mix.artworkUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp)
-                            .align(Alignment.BottomCenter)
-                            .blur(28.dp)
-                    )
+                // 3.0.4-r：与专辑页同一版式。封面满宽 1:1 从屏幕最顶开始（状态栏图标浮在图上），
+                // 底下是同图放大重模糊 + 主题色渐变；清晰封面自身底部 30% 用 DstIn 渐隐进模糊底，
+                // 不再有单独的 180dp 模糊条（它的上边缘就是那条硬线）。
+                val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val coverSize = maxWidth
                     Box(
                         Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.62f to theme.background.copy(alpha = 0.1f),
-                                    0.84f to theme.background.copy(alpha = 0.82f),
-                                    1f to theme.background
-                                )
-                            )
-                    )
-                    Row(
-                        Modifier
-                            .statusBarsPadding()
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .height(coverSize + 48.dp)
+                            .clipToBounds()
                     ) {
-                        CircleButton(onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = Color.White)
+                        AsyncImage(
+                            model = mix.artworkUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = 1.3f
+                                    scaleY = 1.3f
+                                }
+                                .blur(40.dp)
+                        )
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to theme.background.copy(alpha = 0.30f),
+                                        0.55f to theme.background.copy(alpha = 0.55f),
+                                        0.85f to theme.background.copy(alpha = 0.92f),
+                                        1f to theme.background
+                                    )
+                                )
+                        )
+                        Box(
+                            Modifier
+                                .size(coverSize)
+                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to Color.Black,
+                                            0.70f to Color.Black,
+                                            1f to Color.Transparent
+                                        ),
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                }
+                        ) {
+                            AsyncImage(
+                                model = mix.artworkUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        // 顶部很淡的黑→透明，浅色封面上状态栏图标也看得清
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(statusTop + 56.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to Color.Black.copy(alpha = 0.42f),
+                                        1f to Color.Transparent
+                                    )
+                                )
+                        )
+                        Row(
+                            Modifier
+                                .statusBarsPadding()
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            CircleButton(onBack) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = Color.White)
+                            }
                         }
                     }
                 }
