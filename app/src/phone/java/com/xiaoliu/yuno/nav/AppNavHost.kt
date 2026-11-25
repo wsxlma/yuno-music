@@ -8,7 +8,6 @@ import androidx.compose.animation.core.LinearEasing
 import com.xiaoliu.yuno.core.ui.transition.ContainerTransformBox
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import com.xiaoliu.yuno.core.ui.transition.LocalCoverHandoff
 import com.xiaoliu.yuno.core.ui.transition.CoverHandoff
 import androidx.compose.ui.layout.positionInRoot
@@ -171,6 +170,32 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
 
     fun openAlbum(album: Album) = openDetail("album/${album.id}", album.id)
 
+    // 3.1.2-r：详情页一镜到底的进度放在**根级**。
+    //   真机两个症状同源：①先退栈 → 作用域被取消，动画冻在半路；
+    //   ②改成播完再退栈 → 底下主页早被移出组合，动画全程黑底。
+    //   现在：退栈立刻做（主页马上回来当背景），动画由活着更久的 scope 驱动，两边都对。
+    val detailP = remember { Animatable(0f) }
+    var detailClosing by remember { mutableStateOf(false) }
+
+    fun openDetailProgress() {
+        detailClosing = false
+        scope.launch {
+            detailP.snapTo(0f)
+            detailP.animateTo(1f, tween(DETAIL_OPEN_MS, easing = LinearEasing))
+        }
+    }
+
+    fun closeDetail() {
+        if (detailClosing) return
+        detailClosing = true
+        rootNav.popBackStack()
+        scope.launch {
+            detailP.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = LinearEasing))
+            coverHandoff.hiddenKey = null
+            detailClosing = false
+        }
+    }
+
     fun captureHeroStart() {
         if (heroStartBounds == null) {
             heroStartBounds = miniBounds
@@ -276,10 +301,13 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                 val origin = remember { pendingOrigin[0].also { pendingOrigin[0] = null } }
                 val hideKey = remember { pendingKey[0].also { pendingKey[0] = null } }
                 DetailHost(
-                    onSelfClose = { rootNav.popBackStack() },
+                    progress = { detailP.value },
+                    closing = { detailClosing },
                     origin = origin,
                     handoff = coverHandoff,
-                    hideKey = hideKey
+                    hideKey = hideKey,
+                    onOpen = { openDetailProgress() },
+                    onClose = { closeDetail() }
                 ) { close ->
                     val vm: AlbumDetailViewModel = viewModel(factory = graph.viewModelFactory)
                     AlbumDetailScreen(
@@ -298,10 +326,13 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                 val origin = remember { pendingOrigin[0].also { pendingOrigin[0] = null } }
                 val hideKey = remember { pendingKey[0].also { pendingKey[0] = null } }
                 DetailHost(
-                    onSelfClose = { rootNav.popBackStack() },
+                    progress = { detailP.value },
+                    closing = { detailClosing },
                     origin = origin,
                     handoff = coverHandoff,
-                    hideKey = hideKey
+                    hideKey = hideKey,
+                    onOpen = { openDetailProgress() },
+                    onClose = { closeDetail() }
                 ) { close ->
                     val vm: PlaylistDetailViewModel = viewModel(factory = graph.viewModelFactory)
                     PlaylistDetailScreen(
@@ -538,44 +569,25 @@ private fun MainShell(
 
 @Composable
 private fun DetailHost(
-    onSelfClose: () -> Unit,
+    /** 根级持有的进度（0 = 卡片，1 = 全屏），退栈后仍由根级 scope 继续推进 */
+    progress: () -> Float,
+    closing: () -> Boolean,
     /** 被点卡片在根坐标里的矩形；null = 没有来源卡片，走轻微侧滑 + 渐显 */
     origin: Rect? = null,
     handoff: CoverHandoff? = null,
     /** 起飞时藏起来的源卡片 key；落回卡片那一帧再显示 */
     hideKey: String? = null,
+    onOpen: () -> Unit,
+    onClose: () -> Unit,
     content: @Composable (close: () -> Unit) -> Unit
 ) {
-    val p = remember { Animatable(0f) }
-    var closing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
-    // 3.0.6-r：起飞那一刻藏掉源卡片，落回卡片的同一帧再显示（不再两张图叠在一起）
     DisposableEffect(Unit) {
         if (origin != null && hideKey != null) handoff?.hiddenKey = hideKey
+        onOpen()
         onDispose { if (hideKey != null && handoff?.hiddenKey == hideKey) handoff.hiddenKey = null }
     }
 
-    // 线性时间驱动；各层（封面 / 下沿展开 / 浮层）的曲线与重叠区间在 ContainerTransform.phases 里
-    LaunchedEffect(Unit) {
-        p.animateTo(1f, tween(DETAIL_OPEN_MS, easing = LinearEasing))
-    }
-
-    fun close() {
-        if (closing) return
-        closing = true
-        // 3.0.10-r：**先播完再退栈**。
-        //   旧法先 popBackStack：popExit 只把本页留 576ms，而退栈瞬间
-        //   本页的作用域被取消 → 动画停在半路（真机：卡片顿住一秒才消失）。
-        //   现在缩回全过程都有本页在场，落到卡片那一帧才退栈、才把源卡片显出来。
-        scope.launch {
-            p.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = LinearEasing))
-            if (hideKey != null && handoff?.hiddenKey == hideKey) handoff.hiddenKey = null
-            onSelfClose()
-        }
-    }
-
-    BackHandler(enabled = !closing) { close() }
+    BackHandler(enabled = !closing()) { onClose() }
 
     Box(Modifier.fillMaxSize()) {
         // 底下的主页随页面长大轻微压暗，给一点纵深
@@ -583,13 +595,17 @@ private fun DetailHost(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = if (origin != null) ContainerTransform.phases(p.value, closing).cover else p.value
+                    alpha = if (origin != null) {
+                        ContainerTransform.phases(progress(), closing()).cover
+                    } else {
+                        progress()
+                    }
                 }
                 .background(Color.Black.copy(alpha = 0.32f))
         )
         // 3.0.5-r：桌面图标式打开 —— 卡片外框 + 先封面、后控件（见 core-ui ContainerTransform）
-        ContainerTransformBox(origin = origin, progress = { p.value }, closing = { closing }) {
-            content({ close() })
+        ContainerTransformBox(origin = origin, progress = progress, closing = closing) {
+            content({ onClose() })
         }
     }
 }
@@ -602,5 +618,5 @@ private val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 // 透明度几乎不变的「占时」转场：真正的动画在 DetailHost 里
 private val DetailEnter = fadeIn(tween(DETAIL_OPEN_MS), initialAlpha = 0.999f)
 private val DetailKeepUnder = fadeOut(tween(DETAIL_OPEN_MS + 40), targetAlpha = 0.999f)
-// 已经自己缩回到卡片了，退栈时不需要再补一个淡出（补了反而会多一帧重影）
-private val DetailPopExit = ExitTransition.None
+// 退栈后仍把详情页留在上面播完缩回（动画由根级 scope 驱动，不会被取消）
+private val DetailPopExit = fadeOut(tween(DETAIL_CLOSE_MS + 40), targetAlpha = 0.999f)
