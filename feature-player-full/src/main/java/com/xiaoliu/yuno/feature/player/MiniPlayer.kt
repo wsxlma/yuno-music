@@ -169,8 +169,11 @@ fun MiniBarRow(
     onCoverBoundsChange: ((Rect) -> Unit)? = null
 ) {
     Row(
+        // ⚠️ 必须 fillMaxSize：抽组件时我把它改成了 fillMaxWidth，
+        // Row 只剩 40dp 高、贴在胶囊顶部 —— 就是"歌曲信息顶着天花板"那个 bug，
+        // 从 3.2.0 一直拖到现在。这里补回整高 + 垂直居中。
         modifier = modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .padding(start = startPad, end = endPad),
         verticalAlignment = Alignment.CenterVertically
     ) {
