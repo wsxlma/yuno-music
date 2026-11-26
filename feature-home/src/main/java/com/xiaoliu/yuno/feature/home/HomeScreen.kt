@@ -118,6 +118,8 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    // 主页 Mix 集合页的一镜到底也走 CoverHandoff：起飞时藏源卡，落回那一帧再放出来。
+    val handoff = LocalCoverHandoff.current
     // 审计 #5：只存 kind（能进 Bundle），从当前 sections 反查，转屏/进程重建都不丢。
     var openedKind by rememberSaveable { mutableStateOf<HomeMixKind?>(null) }
     val openedMix = remember(openedKind, state.sections) { state.sections.findMix(openedKind) }
@@ -138,6 +140,9 @@ fun HomeScreen(
 
     fun openMix(mix: HomeMix, rootRect: Rect) {
         sourceRect = rootRect.takeIf { it.width > 1f && it.height > 1f }?.translate(-origin)
+        // 源卡立刻留白，飞行中的整页封面就是唯一一份。
+        handoff?.hiddenKey = mix.kind.name
+        handoff?.reveal = 0f
         mixClosing = false
         openedKind = mix.kind
         mixScope.launch {
@@ -152,7 +157,12 @@ fun HomeScreen(
         mixClosing = true
         mixScope.launch {
             launch { mixBack.animateTo(0f, tween(MIX_CLOSE_MS, easing = MixEmphasized)) }
-            hero.animateTo(0f, tween(MIX_CLOSE_MS, easing = MixEmphasized))
+            hero.animateTo(0f, tween(MIX_CLOSE_MS, easing = MixEmphasized)) {
+                handoff?.reveal = ((0.12f - value) / 0.12f).coerceIn(0f, 1f)
+            }
+            // p=0：飞行层已经缩回卡片矩形且完全透明，同一帧放源卡，避免闪一下。
+            handoff?.hiddenKey = null
+            handoff?.reveal = 0f
             openedKind = null
             mixBack.snapTo(0f)
             hero.snapTo(1f)
@@ -340,6 +350,7 @@ private fun HomeHighlights(
 
 @Composable
 private fun MixCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) {
+    val handoff = LocalCoverHandoff.current
     var bounds by remember { androidx.compose.runtime.mutableStateOf(Rect.Zero) }
     Box(
         Modifier
@@ -348,6 +359,7 @@ private fun MixCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) {
             .onGloballyPositioned { bounds = Rect(it.positionInRoot(), it.size.toSize()) }
             .clip(RoundedCornerShape(24.dp))
             .background(Color(0xFF1B1B1D))
+            .graphicsLayer { alpha = if (handoff?.hiddenKey == mix.kind.name) handoff?.reveal ?: 0f else 1f }
             .clickable { onMixClick(mix, bounds) }
     ) {
         AsyncImage(
@@ -392,6 +404,15 @@ private fun MixCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) {
 }
 
 /**
+ * 「最近七天最常听」卡片与展开页共用同一批封面（3.2.8-r 起）。
+ * 前 3 张决定卡面三颗圆图和整页主题色，展开页不能再另取一张封面。
+ */
+internal fun weeklyArtUrls(mix: HomeMix): List<String> =
+    (listOfNotNull(mix.artworkUrl) + mix.tracks.take(3).mapNotNull { it.artworkUrl })
+        .distinct()
+        .take(3)
+
+/**
  * 「最近七天最常听」的流动底：三团取色的径向光缓慢漂移。
  *
  * 3.0.9-r：上一版套的是歌词页那套面积加权 + 18dp 高斯模糊，
@@ -401,7 +422,7 @@ private fun MixCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) {
  *  * 只有一条无限过渡（7 秒一轮），每帧三次径向填充。
  */
 @Composable
-private fun WeeklyFlowBackdrop(palette: ArtworkPalette, modifier: Modifier = Modifier) {
+internal fun WeeklyFlowBackdrop(palette: ArtworkPalette, modifier: Modifier = Modifier) {
     val colors = remember(palette) {
         val list = palette.swatches.map { it.color.boostSaturation(1.25f, 1.05f) }
         if (list.size >= 3) list.take(3) else list + List(3 - list.size) { palette.dominant }
@@ -445,15 +466,11 @@ private fun WeeklyFlowBackdrop(palette: ArtworkPalette, modifier: Modifier = Mod
 private fun WeeklyListenCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) {
     var bounds by remember { androidx.compose.runtime.mutableStateOf(Rect.Zero) }
     // 一镜到底：飞行期间这张卡要留白（和其他卡片同一套 hiddenKey 逻辑）
-    val handoff = androidx.compose.runtime.compositionLocalOf<com.xiaoliu.yuno.core.ui.transition.CoverHandoff?> { null }.let { _ -> com.xiaoliu.yuno.core.ui.transition.LocalCoverHandoff.current }
+    val handoff = LocalCoverHandoff.current
     Column {
         SectionTitle(mix.title)
         // 背景色谱来自卡上这三张封面本身（3.0.8-r），不再写死墨绿
-        val artUrls = remember(mix) {
-            (listOfNotNull(mix.artworkUrl) + mix.tracks.take(3).mapNotNull { it.artworkUrl })
-                .distinct()
-                .take(3)
-        }
+        val artUrls = remember(mix) { weeklyArtUrls(mix) }
         val palette = rememberMergedPalette(artUrls)
         Box(
             Modifier
@@ -462,9 +479,8 @@ private fun WeeklyListenCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) 
                 .height(156.dp)
                 .onGloballyPositioned { bounds = Rect(it.positionInRoot(), it.size.toSize()) }
                 .clip(RoundedCornerShape(24.dp))
-                .graphicsLayer { alpha = if (handoff?.hiddenKey == mix.kind.name) 0f else 1f }
+                .graphicsLayer { alpha = if (handoff?.hiddenKey == mix.kind.name) handoff?.reveal ?: 0f else 1f }
                 .clickable {
-                    handoff?.offer(mix.kind.name, bounds, mix.artworkUrl)
                     onMixClick(mix, bounds)
                 }
         ) {
@@ -620,7 +636,7 @@ private fun PlaylistCard(playlist: Playlist, onClick: () -> Unit) {
                 .width(150.dp)
                 .height(150.dp)
                 .onGloballyPositioned { coverRect[0] = Rect(it.positionInRoot(), it.size.toSize()) }
-                .graphicsLayer { alpha = if (handoff?.hiddenKey == playlist.id) 0f else 1f }
+                .graphicsLayer { alpha = if (handoff?.hiddenKey == playlist.id) handoff?.reveal ?: 0f else 1f }
         )
         Spacer(Modifier.height(8.dp))
         Text(

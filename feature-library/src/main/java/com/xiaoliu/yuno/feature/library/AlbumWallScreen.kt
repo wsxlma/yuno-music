@@ -780,7 +780,9 @@ private fun WallCard(
             .width(width)
             .height(cardH)
             .graphicsLayer {
-                alpha = if (itemKey != null && wallHandoff?.hiddenKey == itemKey) 0f else entrance.value
+                alpha = if (itemKey != null && wallHandoff?.hiddenKey == itemKey) {
+                    (wallHandoff?.reveal ?: 0f) * entrance.value
+                } else entrance.value
                 translationY = (1f - entrance.value) * 28.dp.toPx()
             }
             .onGloballyPositioned { rootRect[0] = Rect(it.positionInRoot(), it.size.toSize()) }

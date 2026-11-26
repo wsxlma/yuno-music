@@ -27,6 +27,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.serialization.json)
+    testImplementation(libs.junit)
 }
 
 kotlin {

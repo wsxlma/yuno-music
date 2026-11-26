@@ -8,7 +8,8 @@ import com.xiaoliu.yuno.core.model.LyricsSource
  * 歌词源偏好（真机需求：设置弹窗里自由选歌词源/获取方式）。
  *
  * 四种模式：
- *   AUTO：Apple 私有歌词（TTML 逐字）优先，失败/时间轴坏 → LRCLIB → 网易云（默认）
+ *   AUTO：QQ QRC → Apple TTML → 网易云 YRC → LRCLIB，逐字优先；
+ *         四源都没有逐字时，优先 Apple 行级，再网易云，最后 LRCLIB。
  *   APPLE_ONLY：只走 Apple（拿不到就无歌词）
  *   LRCLIB_ONLY：只走 LRCLIB（增强 LRC 优先、普通 LRC 次之）
  *   NETEASE_ONLY：只走网易云（官方 Web API：歌名+歌手搜换 ID 再取词）

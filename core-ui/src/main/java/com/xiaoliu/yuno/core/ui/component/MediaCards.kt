@@ -116,7 +116,7 @@ fun AlbumCard(
             modifier = Modifier
                 .size(coverSize)
                 .onGloballyPositioned { coverRect[0] = Rect(it.positionInRoot(), it.size.toSize()) }
-                .graphicsLayer { alpha = if (handoff?.hiddenKey == album.id) 0f else 1f }
+                .graphicsLayer { alpha = if (handoff?.hiddenKey == album.id) handoff?.reveal ?: 0f else 1f }
                 .shadow(
                     elevation = 14.dp,
                     shape = RoundedCornerShape(24.dp),

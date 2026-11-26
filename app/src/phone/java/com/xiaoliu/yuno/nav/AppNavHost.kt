@@ -40,6 +40,10 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.width
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -184,6 +188,7 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
 
     fun openDetailProgress() {
         detailClosing = false
+        coverHandoff.reveal = 0f
         scope.launch {
             detailP.snapTo(0f)
             detailP.animateTo(1f, tween(DETAIL_OPEN_MS, easing = LinearEasing))
@@ -193,13 +198,16 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
     fun closeDetail() {
         if (detailClosing) return
         detailClosing = true
+        // 3.3.5-r：源卡在返回一开始就留在原位，不要再等退栈后 onDispose 去清 hiddenKey。
+        //   旧路径最后几帧：飞行层 alpha 已降到 0，源卡仍被 hiddenKey 藏成 0 →
+        //   卡片矩形直接露出主页黑底（真机就是"封面位置闪一下黑，再亮"）。
+        //   现在飞行层是同一张图、同一矩形，直接淡到下面的源卡上：
+        //   两者像素一致，既没有黑缝，也不会像双 alpha 交叉那样中途整体偏暗。
+        coverHandoff.hiddenKey = null
+        coverHandoff.reveal = 0f
         rootNav.popBackStack()
         scope.launch {
-            // 3.2.3-r：先缩到页面淡完的位置（p=0.12），这时才把源卡片放出来。
-            //   之前一按下就放 → 飞的封面底下还有一张卡片封面，两张叠着（真机已复现）。
-            detailP.animateTo(0.12f, tween((DETAIL_CLOSE_MS * 0.88f).toInt(), easing = LinearEasing))
-            coverHandoff.hiddenKey = null
-            detailP.animateTo(0f, tween((DETAIL_CLOSE_MS * 0.12f).toInt(), easing = LinearEasing))
+            detailP.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = LinearEasing))
             // 不要在这里把 detailClosing 置回 false：退栈的详情页还在组合里活几百毫秒，
             // 一置回 false 它的状态就跟着跳一下。下一次 openDetailProgress 会重置。
         }
@@ -298,7 +306,7 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                     onMiniBounds = { miniBounds = it },
                     onMiniCoverBounds = { miniCoverBounds = it },
                     // 只在播放页存在期间推底栏；关掉后归零，不能把底栏永久顶下去
-                    sheetCover = if (sheetVisible) 1f - sheetProgress.value else 0f,
+                    sheetCover = { if (sheetVisible) 1f - sheetProgress.value else 0f },
                     sheetOpen = sheetVisible
                 )
                 }
@@ -377,7 +385,6 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
         // 真机反馈修正：播放页要从"迷你控制器所在的位置"长出来，不是从屏幕最底下。
         // 所以收起态只往下挪到迷你条那一带（SHEET_TRAVEL），剩下的靠缩放/渐隐收干净。
         if (sheetVisible) {
-            val p = sheetProgress.value
             val start = heroStartBounds ?: miniBounds
             val startWidth = start?.width ?: (screenWidthPx * 0.9f)
             val startHeight = start?.height ?: with(density) { 64.dp.toPx() }
@@ -390,23 +397,16 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
             // ⚠️ 方向：p = 1 是**收起**（嵌回迷你胶囊），p = 0 才是全屏。
             //    上一版把两个端点写反了 → 展开时窗口越缩越小、页面往下退，最后整页不见了。
             val capsule = Rect(startLeft, startTop, startLeft + startWidth, startTop + startHeight)
-            val win = PlayerSheet.window(capsule, p, screenWidthPx, screenHeightPx)
-            val (dx, dy) = PlayerSheet.offset(capsule, p)
-            // t：0 = 完全收起（就是那颗胶囊），1 = 铺满
-            val t = (1f - p).coerceIn(0f, 1f)
-            // 3.2.4-r：从**第一帧**就画播放页（真机：前一版前 28% 整片透明，
-            //   连原来那张跟着手走的封面都没了）。迷你条此时已让位，所以只有一份。
-            //   透明度只在最末尾 8% 快速起一下，避免 t=0 时硬切。
-            // 收起态（p≈1）不画整页：那时窗口里露出来的是播放页顶栏（62dp 封面 + 20sp 标题），
-            // 比迷你胶囊高一大截，看着就是"迷你条突然变高变胖"。
-            // 让它在最末 8% 才淡入，同时把真正的迷你条放回来 —— 两者在同一矩形上交接。
-            val pageAlpha = ((0.92f - p) / 0.08f).coerceIn(0f, 1f)
+            // 3.3.3-r：窗口和位移都在 graphicsLayer 里按帧计算。
+            // 组合阶段不再读 sheetProgress.value，歌词/Haze 不再跟着拖动逐帧重组。
             // 圆角常驻：收起时正好是胶囊的 26dp，展开后仍是 26dp
             val cornerPx = with(density) { 26.dp.toPx() }
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        val progress = sheetProgress.value
+                        val win = PlayerSheet.window(capsule, progress, size.width, size.height)
                         shape = windowShape(win, cornerPx)
                         clip = true
                     }
@@ -415,29 +415,127 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                     Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            transformOrigin = TransformOrigin(0f, 0f)
-                            translationX = dx
-                            translationY = dy
-                        }
+                        // 3.3.3-r：进度只在绘制阶段读取，避免整棵播放页每帧重组。
+                        val progress = sheetProgress.value
+                        val (dx, dy) = PlayerSheet.offset(capsule, progress)
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        translationX = dx
+                        translationY = dy
+                    }
                 ) {
                     // 正文（歌词页）：拉过 28% 才开始组合。
                     //   之前从第一帧就组合整页歌词 + 毛玻璃，每帧重组 → 拖动明显掉帧。
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = pageAlpha }
-                    ) {
-                        FullPlayerScreen(
-                            vm = playerVm,
-                            onClose = { closePlayer() },
-                            modifier = Modifier.fillMaxSize(),
-                            heroProgress = 0f
-                        )
-                    }
+                    FullPlayerScreen(
+                        vm = playerVm,
+                        onClose = { closePlayer() },
+                        modifier = Modifier.fillMaxSize(),
+                        heroProgress = { sheetProgress.value }
+                    )
                 }
             }
         }
 
+        // 共享头部：迷你条原有的封面/歌名，从胶囊位置连续长成播放页顶栏那一份。
+        // 进度读取收在 PlayerHeroHeader 内部，父级 AppNavHost 不跟着每帧重组。
+        val hero = heroTrack
+        if (sheetVisible && hero != null) {
+            val start = heroStartCover ?: miniCoverBounds ?: miniBounds?.let { b ->
+                val pad = with(density) { 12.dp.toPx() }
+                val side = with(density) { 40.dp.toPx() }
+                Rect(b.left + pad, b.top + pad, b.left + pad + side, b.top + pad + side)
+            }
+            if (start != null) {
+                PlayerHeroHeader(
+                    track = hero,
+                    start = start,
+                    endLeftPx = with(density) { 20.dp.toPx() },
+                    endTopPx = statusBarTopPx.toFloat() + with(density) { 14.dp.toPx() },
+                    endCoverPx = with(density) { 62.dp.toPx() },
+                    endTextX = with(density) { 96.dp.toPx() },
+                    endTextCenterY = statusBarTopPx.toFloat() + with(density) { 45.dp.toPx() },
+                    screenWidthPx = screenWidthPx,
+                    progress = { sheetProgress.value }
+                )
+            }
+        }
+
+    }
+}
+
+/**
+ * 播放页共享头部：封面与歌名/艺人从迷你条原位连续长到顶栏位置。
+ * 只在 0.02 < p < 0.92 的交接区间绘制，端点与迷你封面、顶栏封面一致。
+ */
+@Composable
+private fun PlayerHeroHeader(
+    track: Track,
+    start: Rect,
+    endLeftPx: Float,
+    endTopPx: Float,
+    endCoverPx: Float,
+    endTextX: Float,
+    endTextCenterY: Float,
+    screenWidthPx: Float,
+    progress: () -> Float
+) {
+    val d = LocalDensity.current
+    // 只有这个轻量共享头会随进度重组；FullPlayerScreen 只拿到 lambda，不重组。
+    val p = progress()
+    if (p <= 0.02f || p >= 0.92f) return
+    val t = ((0.92f - p) / 0.90f).coerceIn(0f, 1f)
+    val alpha = ((p - 0.02f) / 0.04f).coerceIn(0f, 1f)
+    val tt = t.coerceIn(0f, 1f)
+    fun mix(a: Float, b: Float) = a + (b - a) * tt
+
+    val coverSide = mix(start.width, endCoverPx).coerceAtLeast(1f)
+    val coverLeft = mix(start.left, endLeftPx)
+    val coverTop = mix(start.top, endTopPx)
+    val cornerPx = mix(with(d) { 11.dp.toPx() }, with(d) { 10.dp.toPx() })
+    val textLeft = mix(start.right + with(d) { 11.dp.toPx() }, endTextX)
+    val titleSp = mix(15f, 20f)
+    val artistSp = mix(12f, 16f)
+    val textCenterY = mix(start.center.y, endTextCenterY)
+    val titlePx = with(d) { titleSp.sp.toPx() }
+    val artistPx = with(d) { artistSp.sp.toPx() }
+    val textTop = textCenterY - (titlePx + artistPx) * 0.60f
+    val textWidthPx = (screenWidthPx - textLeft - with(d) { 120.dp.toPx() })
+        .coerceAtLeast(with(d) { 48.dp.toPx() })
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { this.alpha = alpha.coerceIn(0f, 1f) }
+    ) {
+        AsyncImage(
+            model = track.artworkUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .offset { IntOffset(coverLeft.roundToInt(), coverTop.roundToInt()) }
+                .size(with(d) { coverSide.toDp() })
+                .clip(RoundedCornerShape(with(d) { cornerPx.toDp() }))
+        )
+        Column(
+            Modifier
+                .offset { IntOffset(textLeft.roundToInt(), textTop.roundToInt()) }
+                .width(with(d) { textWidthPx.toDp() })
+        ) {
+            Text(
+                text = track.title,
+                color = Color.White,
+                fontSize = titleSp.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = track.artist,
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = artistSp.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -462,7 +560,7 @@ private fun MainShell(
     onMiniDragEnd: (Float) -> Unit = {},
     onMiniBounds: ((Rect) -> Unit)? = null,
     onMiniCoverBounds: ((Rect) -> Unit)? = null,
-    sheetCover: Float = 0f,
+    sheetCover: () -> Float = { 0f },
     /** 播放页是否在场：在场时主壳的迷你条一律让位（避免和播放页顶栏叠成两份） */
     sheetOpen: Boolean = false
 ) {
@@ -482,9 +580,9 @@ private fun MainShell(
         bottomBar = {
             // 播放页展开时，底部控制区（迷你条 + 胶囊 Tab）被"推下去"：
             // 随 sheet 进度整体下沉 + 淡出，而不是被播放页生硬盖住
-            val push = sheetCover
             Column(
                 Modifier.graphicsLayer {
+                    val push = sheetCover()
                     translationY = push * 96.dp.toPx()
                     alpha = (1f - push * 1.6f).coerceIn(0f, 1f)
                 }
@@ -500,7 +598,7 @@ private fun MainShell(
                         modifier = Modifier.graphicsLayer {
                             // 播放页一出现，原位置的胶囊立刻让位（同一矩形、同一张封面，
                             // 看起来就是它被拉起来），不允许两份同时在场
-                            alpha = if (sheetOpen && sheetCover > 0.16f) 0f else 1f
+                            alpha = if (sheetOpen && sheetCover() > 0.08f) 0f else 1f
                         },
                         onDragUpdate = onMiniDrag,
                         onDragEnd = onMiniDragEnd,

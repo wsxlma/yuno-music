@@ -154,8 +154,8 @@ fun FullPlayerScreen(
     vm: PlayerViewModel,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    /** 0 = 全屏，1 = 正在迷你胶囊的位置；共享封面由根层绘制。 */
-    heroProgress: Float = 0f
+    /** 0 = 全屏，1 = 正在迷你胶囊的位置；lambda 只在绘制阶段读取，避免整页逐帧重组。 */
+    heroProgress: () -> Float = { 0f }
 ) {
     val track by vm.trackFlow.collectAsStateWithLifecycle(initialValue = null)
 
@@ -314,11 +314,11 @@ fun FullPlayerScreen(
             .graphicsLayer {
                 // 共享封面负责形变；页面本体在开合前 35% 内快速淡入，之后保持不透明，
                 // 避免半透明时透出后面的迷你条和墙。
-                alpha = ((1f - heroProgress) / 0.65f).coerceIn(0f, 1f)
-                val s = 1f - 0.02f * heroProgress
+                alpha = ((1f - heroProgress()) / 0.65f).coerceIn(0f, 1f)
+                val s = 1f - 0.02f * heroProgress()
                 scaleX = s
                 scaleY = s
-                translationY = heroProgress * 24.dp.toPx()
+                translationY = heroProgress() * 24.dp.toPx()
             }
             // 真机 Beta10：**核心是误触，不是方向**。
             //   用户反馈：左右滑唤出控制台不会误触，但换任何手势都可能
@@ -442,7 +442,8 @@ fun FullPlayerScreen(
                     track = track,
                     vm = vm,
                     hazeState = hazeState,
-                    artworkVisible = heroProgress <= 0.02f,
+                    // 0.02~0.06 与根层共享头部交叉淡入淡出，避免交接时跳一下。
+                    contentAlpha = { ((0.06f - heroProgress()) / 0.04f).coerceIn(0f, 1f) },
                     onFavBounds = { favBtnRect = it },
                     onMoreBounds = { moreBtnRect = it },
                     onArtworkClick = { showLyrics = !showLyrics },
@@ -575,7 +576,8 @@ private fun PlayerTopBar(
     track: Track?,
     vm: PlayerViewModel,
     hazeState: HazeState,
-    artworkVisible: Boolean,
+    /** 共享头部接管期间（heroProgress > 0.02）让封面与歌名淡出，避免与根层那份重复。 */
+    contentAlpha: () -> Float,
     onFavBounds: (Rect) -> Unit,
     onMoreBounds: (Rect) -> Unit,
     onArtworkClick: () -> Unit,
@@ -596,12 +598,16 @@ private fun PlayerTopBar(
             contentDescription = "切换封面模式",
             modifier = Modifier
                 .size(62.dp)
-                .graphicsLayer { alpha = if (artworkVisible) 1f else 0f }
+                .graphicsLayer { alpha = contentAlpha() }
                 .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onArtworkClick)
         )
         Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
+        Column(
+            Modifier
+                .weight(1f)
+                .graphicsLayer { alpha = contentAlpha() }
+        ) {
             Text(
                 text = track?.title.orEmpty(),
                 color = Color.White,

@@ -262,8 +262,10 @@ data class WordCell(
     /** 该字是否**跨越折行** —— 跨行时裁剪矩形无法定义，必须整字不裁剪画 */
     val wraps: Boolean = false
 ) {
-    /** 安全宽度：跨折行时返回 0，调用方据此跳过裁剪 */
-    val safeWidth: Float get() = if (wraps) 0f else (right - left).coerceAtLeast(0f)
+    /** 安全宽度：只由该字在本行的可见宽度决定，不再因 wraps 直接归 0。
+ * 行尾字（结束恰好落在下一行起点）也必须能左到右推光。
+ */
+    val safeWidth: Float get() = (right - left).coerceAtLeast(0f)
 }
 
 // ============================================================================
@@ -683,11 +685,9 @@ private fun KaraokeLine(
     positionMs: State<Long>,
     modifier: Modifier = Modifier
 ) {
-    if (!wasLineCurrent) {
-        StaticLyricLine(text = line.plainText, modifier = modifier, focus = focus)
-        return
-    }
-
+    // 3.3.3-r：不再在 !wasLineCurrent 时退回 StaticLyricLine。
+    // prewarm 会把下一句提前切成逐字行；静态行 BasicText 与这里的 Canvas 行高有像素差，
+    // 一切换第二行就会闪一下。现在两种状态共用同一个 textLayout 和行高。
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val text = line.plainText
@@ -718,8 +718,9 @@ private fun KaraokeLine(
         val canvasHeight = with(density) { textLayout.size.height.toDp() }
 
         // 每字单独 TextLayout（只含该字）—— 画的时候只画那一个字，不叠整行
-        val charLayouts = remember(text, layoutWidthPx, fontFamily) {
-            chars.map { c ->
+        val charLayouts = remember(text, layoutWidthPx, fontFamily, wasLineCurrent) {
+            // 远处未唱行只量整行；prewarm 时才提前量字格，避免每行都多量几十次。
+            if (!wasLineCurrent) emptyList() else chars.map { c ->
                 textMeasurer.measure(
                     text = AnnotatedString(c.text),
                     style = styleForChars,
@@ -728,8 +729,8 @@ private fun KaraokeLine(
             }
         }
         // 字格子（从整行布局读坐标，折行位置对齐）
-        val cells = remember(textLayout, chars, prefix) {
-            buildCharCells(textLayout, chars, prefix)
+        val cells = remember(textLayout, chars, prefix, wasLineCurrent) {
+            if (!wasLineCurrent) emptyList() else buildCharCells(textLayout, chars, prefix)
         }
 
         Canvas(
@@ -740,6 +741,18 @@ private fun KaraokeLine(
             // 亮层与暗底分开算：唱到的部分 = litAlpha（当前句恒 1），未唱 = dimAlpha（三档过渡）。
         ) {
             if (text.isEmpty()) return@Canvas
+            if (!wasLineCurrent) {
+                // 与 StaticLyricLine 同一套排版和亮度（INACTIVE_ALPHA=0.18），
+                // 但用同一个 textLayout 画，prewarm 切换时行高与亮度都连续。
+                drawText(
+                    textLayoutResult = textLayout,
+                    color = Color.White.copy(
+                        alpha = (INACTIVE_ALPHA + (1f - INACTIVE_ALPHA) * focus).coerceIn(0f, 1f)
+                    ),
+                    topLeft = Offset.Zero
+                )
+                return@Canvas
+            }
             val pos = positionMs.value
             val lit = SpreadLight.litAlpha(isLit, focus)
             val risePx = CHAR_RISE_EM * LyricFontSize.toPx()
@@ -807,7 +820,7 @@ fun drawChar(
 ) = with(scope) {
     val lit = Color.White.copy(alpha = litAlpha.coerceIn(0f, 1f))
     // 跨折行的字裁剪矩形无法定义（right < left）→ 一律不裁剪整字画
-    val canClip = !cell.wraps && cell.safeWidth > 0f
+    val canClip = cell.safeWidth > 0f
 
     val body: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
         // ① 底子：整字、不裁剪、永远在
@@ -889,18 +902,20 @@ fun buildCharCells(
         val end = (start + chars[i].text.length).coerceIn(start + 1, text.length.coerceAtLeast(start + 1))
         val lineStart = textLayout.getLineForOffset(start)
         val lineEnd = textLayout.getLineForOffset((end - 1).coerceAtLeast(start))
-        val wraps = lineStart != lineEnd
-
         // 字的起始 x —— 这是唯一可信的横坐标，绝不动它
         val l = textLayout.getHorizontalPosition(start, usePrimaryDirection = true)
-        // 只有起止同在一行时，end 的 x 才有意义；否则 end 落在下一行开头（x=0）会污染坐标
-        val r = if (wraps) l else textLayout.getHorizontalPosition(end, usePrimaryDirection = true)
+        val endX = textLayout.getHorizontalPosition(end, usePrimaryDirection = true)
+        val lineRight = textLayout.getLineRight(lineStart)
+        // 结束落在下一行起点（endX=0）不算跨行：该行最后一个字仍要推光，
+        // 右边界用本行行尾，而不是 0。只有确有内容进入下一行才标 wraps。
+        val wraps = lineStart != lineEnd && endX > 0f
+        val right = if (wraps || endX <= l) lineRight else maxOf(l, endX)
 
         WordCell(
             top = textLayout.getLineTop(lineStart).toFloat(),
             bottom = textLayout.getLineBottom(lineEnd).toFloat(),
             left = l,
-            right = if (wraps) l else maxOf(l, r),
+            right = right,
             wraps = wraps
         )
     }
