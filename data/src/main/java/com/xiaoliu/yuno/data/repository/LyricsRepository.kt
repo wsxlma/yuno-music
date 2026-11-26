@@ -10,9 +10,7 @@ import com.xiaoliu.yuno.core.network.LyricsSourcePref
 import com.xiaoliu.yuno.core.network.YunoLog
 import com.xiaoliu.yuno.core.network.api.AppleLyricsApi
 import com.xiaoliu.yuno.core.network.api.NetEaseLyricsApi
-import com.xiaoliu.yuno.core.network.api.QqMusicApi
 import com.xiaoliu.yuno.core.network.lyrics.NetEaseYrcParser
-import com.xiaoliu.yuno.core.network.lyrics.QrcParser
 import com.xiaoliu.yuno.core.network.api.LrcLibApi
 import com.xiaoliu.yuno.core.network.lyrics.LyricsParser
 import kotlinx.coroutines.Dispatchers
@@ -22,9 +20,9 @@ import java.io.File
 /**
  * 歌词仓库 —— 三级缓存 + 两路数据源。
  *
- * 取词顺序（AUTO）：
- *   逐字缓存 → QQ QRC → Apple TTML → 网易云 YRC → LRCLIB。
- *   行级歌词只作候选，绝不提前短路；全部无逐字时优先 Apple 行级。
+ * 取词顺序（AUTO，3.4.1-r 起不再使用 QQ）：
+ *   Apple TTML → 网易云 YRC → LRCLIB（增强优先、普通兜底）。
+ *   逐字才直接命中；行级只作候选，绝不提前短路；全部无逐字时按 Apple → 网易云 → LRCLIB 回落。
  *
  * 缓存 key = songId；文件缓存存原始文本（TTML/LRC），解析每次现做（解析很便宜，
  * 存原文还有个好处：解析器升级后老缓存直接受益）。
@@ -183,8 +181,8 @@ class LyricsRepository(
     }
 
     /**
-     * AUTO：QQ → Apple → 网易云 → LRCLIB，严格逐字优先。
-     * 行级缓存只作候选，绝不提前短路；四源都没有逐字时按 Apple → 网易云 → LRCLIB 回落。
+     * AUTO（3.4.1-r）：Apple → 网易云 → LRCLIB，严格逐字优先；QQ 已彻底移出取词链。
+     * 行级缓存只作候选，绝不提前短路；都没有逐字时按 Apple → 网易云 → LRCLIB 回落。
      */
     private suspend fun getLyricsAuto(track: Track): Lyrics? = withContext(Dispatchers.IO) {
         var fallback: Lyrics? = null
@@ -214,13 +212,16 @@ class LyricsRepository(
         }
 
         // 缓存：逐字才直接命中；行级只作为最后候选，继续去各源找逐字。
+        //   QQ 已移出取词链，旧缓存里的 QQ 歌词一律跳过。
         memory.get(track.id)?.let { cached ->
+            if (cached.source == LyricsSource.QQ) return@let
             if (LyricsSourcePref.allows(cached.source)) {
                 if (isWordLevel(cached.lines)) return@withContext cached
                 if (fallback == null || rank(cached.source) < rank(fallback!!.source)) fallback = cached
             }
         }
         readCacheCandidates(track.id, track.durationMs).forEach { cached ->
+            if (cached.source == LyricsSource.QQ) return@forEach
             if (isWordLevel(cached.lines)) {
                 memory.put(track.id, cached)
                 return@withContext cached
@@ -228,20 +229,7 @@ class LyricsRepository(
             if (fallback == null || rank(cached.source) < rank(fallback!!.source)) fallback = cached
         }
 
-        // 1) QQ 音乐 QRC（逐字）
-        runCatching { QqMusicApi.searchBestSong(track.title, track.artist, track.durationMs) }
-            .getOrNull()?.let { song ->
-                val qrc = runCatching { QqMusicApi.fetchQrc(song) }.getOrNull()
-                if (!qrc.isNullOrBlank()) {
-                    val lines = QrcParser.parse(qrc)
-                    if (!lines.isNullOrEmpty()) {
-                        val lyrics = Lyrics(track.id, lines.withPhraseSpacing(), LyricsSource.QQ)
-                        if (consider(lyrics, qrc, "qq")) return@withContext lyrics
-                    }
-                }
-            }
-
-        // 2) Apple TTML：只有真正逐字才立即采纳；行级只留作首选候选。
+        // 1) Apple TTML：最高优先级。只有真正逐字才立即采纳；行级只留作首选候选。
         val ttml = runCatching { appleLyrics.fetchTtml(track.id) }.getOrNull()
         if (!ttml.isNullOrBlank()) {
             val lines = LyricsParser.parseTtml(ttml)
@@ -251,7 +239,7 @@ class LyricsRepository(
             }
         }
 
-        // 3) 网易云：YRC 逐字优先，行级 LRC 仅候选。
+        // 2) 网易云：YRC 逐字优先，行级 LRC 仅候选。
         val netease = runCatching {
             val nid = NetEaseLyricsApi.searchSongId(track.title, track.artist, track.durationMs)
             nid?.let { NetEaseLyricsApi.getLyricText(it) }
@@ -268,7 +256,7 @@ class LyricsRepository(
             }
         }
 
-        // 4) LRCLIB：增强 LRC 逐字优先，普通 LRC 仅候选。
+        // 3) LRCLIB：增强 LRC 逐字优先，普通 LRC 仅候选。
         val durationSec = (track.durationMs / 1000L).takeIf { it > 0 }
         val record = runCatching {
             lrcLib.findBest(
@@ -328,13 +316,7 @@ class LyricsRepository(
                     validTimeline = isValidTimeline(parsed.lines, durationMs)))
             }
         }
-        File(cacheDir, "$songId.qq").takeIf { it.isFile }?.let { file ->
-            val lines = QrcParser.parse(file.readText())
-            if (!lines.isNullOrEmpty()) {
-                offer(Lyrics(songId, lines.withPhraseSpacing(), LyricsSource.QQ,
-                    validTimeline = isValidTimeline(lines, durationMs)))
-            }
-        }
+        // QQ 已移出取词链：旧 .qq 缓存不再进入候选
         return out
     }
 
