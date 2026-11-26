@@ -24,4 +24,20 @@ class QrcParserTest {
         assertEquals(2250L, lines[1].startMs)
         assertEquals(false, lines[0].isLineLevel)
     }
+
+    @Test
+    fun singleSegmentLineIsLineLevel() {
+        // QQ 有些歌只给整行一个时间段：必须当行级，不能冒充逐字
+        val qrc = """
+            <QrcInfos><LyricInfo LyricContent="[0,3000]晴天(0,3000)
+[3000,2500]周杰伦(3000,2500)"/>
+        """.trimIndent()
+        val lines = QrcParser.parse(qrc)
+        assertNotNull(lines)
+        require(lines != null)
+        assertEquals(2, lines.size)
+        assertEquals(true, lines[0].isLineLevel)
+        assertEquals(true, lines[1].isLineLevel)
+        assertEquals("晴天", lines[0].plainText)
+    }
 }

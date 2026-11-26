@@ -446,8 +446,9 @@ fun FullPlayerScreen(
                     track = track,
                     vm = vm,
                     hazeState = hazeState,
-                    // 0.02~0.06 与根层共享头部交叉淡入淡出，避免交接时跳一下。
-                    contentAlpha = { ((0.06f - heroProgress()) / 0.04f).coerceIn(0f, 1f) },
+                    // 3.3.9-r：共享头接管期间（含整个拖动过程）顶栏封面/歌名完全隐藏，
+                    //   只在 p=0（完全展开）那一帧出现，避免中途换一份。
+                    contentAlpha = { if (heroProgress() <= 0.001f) 1f else 0f },
                     onFavBounds = { favBtnRect = it },
                     onMoreBounds = { moreBtnRect = it },
                     onArtworkClick = { showLyrics = !showLyrics },

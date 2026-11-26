@@ -427,6 +427,12 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                         transformOrigin = TransformOrigin(0f, 0f)
                         translationX = dx
                         translationY = dy
+                        // 3.3.9-r：内容自己再按窗口圆角裁一次。模糊/离屏图层偶尔会绕过
+                        //   外层 clip，真机上就表现为"顶角像被裁了一刀"。
+                        val corner = if (progress >= 0.995f) 26.dp.toPx()
+                        else minOf(28.dp.toPx(), capsule.top * progress)
+                        shape = RoundedCornerShape(corner)
+                        clip = true
                     }
                 ) {
                     // 正文（歌词页）：拉过 28% 才开始组合。
@@ -490,9 +496,12 @@ private fun PlayerHeroHeader(
     val d = LocalDensity.current
     // 只有这个轻量共享头会随进度重组；FullPlayerScreen 只拿到 lambda，不重组。
     val p = progress()
-    if (p <= 0.02f || p >= 0.92f) return
+    if (p < 0.001f || p >= 0.92f) return
     val t = ((0.92f - p) / 0.90f).coerceIn(0f, 1f)
-    val alpha = ((p - 0.02f) / 0.04f).coerceIn(0f, 1f)
+    // 3.3.9-r：不再在 p=0.02~0.06 与播放页顶栏交叉淡入淡出 —— 那样中途会"换一份"、
+    //   坐标差一点就会闪/跳。现在共享头一路画到 p=0，播放页顶栏同时保持隐藏，
+    //   最后一帧才换回它（同一位置、同一张图）。
+    val alpha = 1f
     val tt = t.coerceIn(0f, 1f)
     fun mix(a: Float, b: Float) = a + (b - a) * tt
 
