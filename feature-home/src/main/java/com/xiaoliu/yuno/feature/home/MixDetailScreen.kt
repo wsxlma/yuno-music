@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import com.xiaoliu.yuno.core.model.HomeMixKind
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -138,12 +141,16 @@ fun MixDetailScreen(
                                     )
                                 }
                         ) {
-                            AsyncImage(
-                                model = mix.artworkUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            if (mix.kind == HomeMixKind.WEEKLY) {
+                                WeeklyCollage(mix, detailMask)
+                            } else {
+                                AsyncImage(
+                                    model = mix.artworkUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                         // 顶部很淡的黑→透明，浅色封面上状态栏图标也看得清
                         Box(
@@ -253,6 +260,69 @@ fun MixDetailScreen(
             }
         }
     }
+    }
+}
+
+/**
+ * 「最近七天最常听」的展开态封面（3.2.0-r）。
+ *
+ * 这块在主页上本来就是**三枚圆图**的拼贴，不是一张封面。所以展开后给它一套自己的
+ * 构图：六七颗大小不一的圆形封面。前三颗的位置按主页卡片的比例摆，一镜到底放大/缩回
+ * 时首尾对得上；其余几颗是展开态才有的，"放气球"——退出时随 reveal 往下掉、往外飘、
+ * 一起淡出，回到三颗的样子。
+ */
+@Composable
+private fun WeeklyCollage(mix: HomeMix, reveal: () -> Float) {
+    val urls = remember(mix) {
+        (listOf(mix.artworkUrl) + mix.tracks.mapNotNull { it.artworkUrl })
+            .distinct()
+            .take(7)
+            .ifEmpty { listOf(mix.artworkUrl) }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val w = maxWidth
+        val h = maxHeight
+        val hPx = with(androidx.compose.ui.platform.LocalDensity.current) { h.toPx() }
+        val wPx = with(androidx.compose.ui.platform.LocalDensity.current) { w.toPx() }
+        // fx / fy = 圆心位置（相对宽高）；fr = 半径（相对宽）；extra = 展开态才出现
+        val spots = listOf(
+            floatArrayOf(0.92f, 0.32f, 0.20f, 0f),
+            floatArrayOf(0.62f, 0.76f, 0.155f, 0f),
+            floatArrayOf(0.55f, 0.22f, 0.10f, 0f),
+            floatArrayOf(0.24f, 0.60f, 0.185f, 1f),
+            floatArrayOf(0.36f, 0.87f, 0.12f, 1f),
+            floatArrayOf(0.13f, 0.26f, 0.105f, 1f),
+            floatArrayOf(0.80f, 0.60f, 0.075f, 1f)
+        )
+        spots.forEachIndexed { i, sp ->
+            val url = urls[i % urls.size]
+            val d = w * sp[2] * 2f
+            val cx = w * sp[0]
+            val cy = h * sp[1]
+            val extra = sp[3] > 0.5f
+            Box(
+                Modifier
+                    .offset(x = cx - d / 2f, y = cy - d / 2f)
+                    .size(d)
+                    .graphicsLayer {
+                        if (extra) {
+                            // 放气球：reveal 1 → 0 时向上飘、向外散、淡出
+                            val v = reveal().coerceIn(0f, 1f)
+                            alpha = v
+                            translationY = -(1f - v) * hPx * 0.55f
+                            translationX = (1f - v) * (if (i % 2 == 0) 1f else -1f) * wPx * 0.18f
+                        }
+                    }
+                    .clip(CircleShape)
+            ) {
+                AsyncImage(
+                    model = url,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
     }
 }
 

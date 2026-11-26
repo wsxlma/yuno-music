@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -58,6 +59,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.xiaoliu.yuno.core.model.Track
 import kotlin.math.roundToInt
@@ -86,6 +88,7 @@ import com.xiaoliu.yuno.feature.home.HomeViewModel
 import com.xiaoliu.yuno.feature.library.AlbumWallScreen
 import com.xiaoliu.yuno.feature.library.AlbumWallViewModel
 import com.xiaoliu.yuno.feature.player.FullPlayerScreen
+import com.xiaoliu.yuno.feature.player.MiniBarRow
 import com.xiaoliu.yuno.feature.player.MiniPlayer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -142,6 +145,7 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
     var heroStartBounds by remember { mutableStateOf<Rect?>(null) }
     var heroStartCover by remember { mutableStateOf<Rect?>(null) }
     val heroTrack by playerVm.trackFlow.collectAsStateWithLifecycle(initialValue = null)
+    val isPlaying by playerVm.isPlayingFlow.collectAsStateWithLifecycle(initialValue = false)
     // 审计 #4：旧法 remember{} 首帧可能取到 0 且永远是 0；Compose insets 会随分发重组更新。
     val statusBarTopPx = WindowInsets.statusBars.getTop(LocalDensity.current)
     val scope = rememberCoroutineScope()
@@ -194,7 +198,8 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
         coverHandoff.hiddenKey = null
         scope.launch {
             detailP.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = LinearEasing))
-            detailClosing = false
+            // 不要在这里把 detailClosing 置回 false：退栈的详情页还在组合里活几百毫秒，
+            // 一置回 false 它的状态就跟着跳一下。下一次 openDetailProgress 会重置。
         }
     }
 
@@ -382,9 +387,12 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
             // ⚠️ 方向：p = 1 是**收起**（嵌回迷你胶囊），p = 0 才是全屏。
             //    上一版把两个端点写反了 → 展开时窗口越缩越小、页面往下退，最后整页不见了。
             val capsule = Rect(startLeft, startTop, startLeft + startWidth, startTop + startHeight)
-            val sc = PlayerSheet.scale(startWidth, screenWidthPx, p)
             val win = PlayerSheet.window(capsule, p, screenWidthPx, screenHeightPx)
             val (dx, dy) = PlayerSheet.offset(capsule, p)
+            // t：0 = 完全收起（就是那颗胶囊），1 = 铺满
+            val t = (1f - p).coerceIn(0f, 1f)
+            val barAlpha = (1f - (t - 0.35f) / 0.30f).coerceIn(0f, 1f)
+            val pageAlpha = ((t - 0.35f) / 0.30f).coerceIn(0f, 1f)
             // 圆角常驻：收起时正好是胶囊的 26dp，展开后仍是 26dp
             val cornerPx = with(density) { 26.dp.toPx() }
             Box(
@@ -400,21 +408,52 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                         .fillMaxSize()
                         .graphicsLayer {
                             transformOrigin = TransformOrigin(0f, 0f)
-                            scaleX = sc
-                            scaleY = sc
                             translationX = dx
                             translationY = dy
                         }
                 ) {
-                    FullPlayerScreen(
-                        vm = playerVm,
-                        onClose = { closePlayer() },
-                        modifier = Modifier.fillMaxSize(),
-                        // 3.0.10-r：不再另飞一张"共享封面"（真机：拖动时凭空多出一个圆图）。
-                        // 整页始终可见 —— 胶囊窗里露出来的就是页面自己的封面 + 旁边那两行字，
-                        // 跟着手指一起长出来。
-                        heroProgress = 0f
-                    )
+                    // 正文（歌词页）：等到拉过一半才出现
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = pageAlpha }
+                    ) {
+                        FullPlayerScreen(
+                            vm = playerVm,
+                            onClose = { closePlayer() },
+                            modifier = Modifier.fillMaxSize(),
+                            heroProgress = 0f
+                        )
+                    }
+                    // 3.2.0-r：拉起来的**就是迷你条本身**（同一个 MiniBarRow），
+                    //   不是另画一份。它从胶囊的 64dp 长到播放页顶栏的高度，
+                    //   封面、字号、按钮一起连续变大，过半后才交给正文。
+                    val barH = 64.dp + (with(density) { statusBarTopPx.toDp() } + 84.dp - 64.dp) * t
+                    heroTrack?.let { track ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(barH)
+                                .graphicsLayer { alpha = barAlpha }
+                        ) {
+                            MiniBarRow(
+                                track = track,
+                                isPlaying = isPlaying,
+                                onToggle = { playerVm.togglePlayPause() },
+                                onNext = { playerVm.next() },
+                                coverSize = (40 + 22 * t).dp,
+                                coverCorner = (11 + 3 * t).dp,
+                                startPad = (12 + 8 * t).dp,
+                                endPad = (10 + 12 * t).dp,
+                                gap = (11 + 5 * t).dp,
+                                titleSize = (15 + 6 * t).sp,
+                                artistSize = (12 + 3 * t).sp,
+                                buttonBox = (44 + 4 * t).dp,
+                                iconSize = (28 + 2 * t).dp,
+                                modifier = Modifier.align(Alignment.CenterStart)
+                            )
+                        }
+                    }
                 }
             }
         }

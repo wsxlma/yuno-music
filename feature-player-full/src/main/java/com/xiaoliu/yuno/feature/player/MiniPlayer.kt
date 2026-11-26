@@ -36,6 +36,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import com.xiaoliu.yuno.core.model.Track
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,6 +74,7 @@ fun MiniPlayer(
     onCoverBoundsChange: ((Rect) -> Unit)? = null
 ) {
     val track by vm.trackFlow.collectAsStateWithLifecycle(initialValue = null)
+    val isPlaying by vm.isPlayingFlow.collectAsStateWithLifecycle(initialValue = false)
     val t = track ?: return
 
     // R 角 26dp：真机反馈"20 太小不圆润"，回到圆润但不全圆的中间值
@@ -121,41 +126,13 @@ fun MiniPlayer(
             }
             .clickable { onExpand() }
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 12.dp, end = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AsyncImage(
-                model = t.artworkUrl,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(40.dp)
-                    .onGloballyPositioned { onCoverBoundsChange?.invoke(it.boundsInRoot()) }
-                    .clip(RoundedCornerShape(11.dp))
-            )
-            Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = t.title,
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = t.artist,
-                    color = YunoTextSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            // 按钮组（仿 Apple Music 迷你条）：启停 + 下一曲（双三角）
-            MiniControlButtons(vm)
-        }
+        MiniBarRow(
+            track = t,
+            isPlaying = isPlaying,
+            onToggle = { vm.togglePlayPause() },
+            onNext = { vm.next() },
+            onCoverBoundsChange = onCoverBoundsChange
+        )
 
         // 微缩进度线（贴胶囊底边）
         MiniProgressLine(
@@ -169,37 +146,108 @@ fun MiniPlayer(
 }
 
 /** 右侧按钮组：左 = 播放/暂停（圆润纯白图标），右 = 双三角下一曲（同尺寸同圆润度） */
+/**
+ * 迷你条的内容（封面 + 歌名/歌手 + 按钮）——**迷你态与播放页展开态共用这一个**。
+ * 尺寸全部可插值：播放页拉着长出来时，就是它自己在变大，不是另画一份。
+ */
 @Composable
-private fun MiniControlButtons(vm: PlayerViewModel) {
-    val isPlaying by vm.isPlayingFlow.collectAsStateWithLifecycle(initialValue = false)
+fun MiniBarRow(
+    track: Track,
+    isPlaying: Boolean,
+    onToggle: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
+    coverSize: Dp = 40.dp,
+    coverCorner: Dp = 11.dp,
+    startPad: Dp = 12.dp,
+    endPad: Dp = 10.dp,
+    gap: Dp = 11.dp,
+    titleSize: TextUnit = 15.sp,
+    artistSize: TextUnit = 12.sp,
+    buttonBox: Dp = 44.dp,
+    iconSize: Dp = 28.dp,
+    onCoverBoundsChange: ((Rect) -> Unit)? = null
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = startPad, end = endPad),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AsyncImage(
+            model = track.artworkUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(coverSize)
+                .onGloballyPositioned { onCoverBoundsChange?.invoke(it.boundsInRoot()) }
+                .clip(RoundedCornerShape(coverCorner))
+        )
+        Spacer(Modifier.width(gap))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                color = Color.White,
+                fontSize = titleSize,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = track.artist,
+                color = YunoTextSecondary,
+                fontSize = artistSize,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        MiniControlButtons(
+            isPlaying = isPlaying,
+            onToggle = onToggle,
+            onNext = onNext,
+            buttonBox = buttonBox,
+            iconSize = iconSize
+        )
+    }
+}
+
+/** 右侧按钮组：左 = 播放/暂停（圆润纯白图标），右 = 双三角下一曲（同尺寸同圆润度） */
+@Composable
+private fun MiniControlButtons(
+    isPlaying: Boolean,
+    onToggle: () -> Unit,
+    onNext: () -> Unit,
+    buttonBox: Dp = 44.dp,
+    iconSize: Dp = 28.dp
+) {
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(buttonBox)
                 .clip(CircleShape)
-                .clickable { vm.togglePlayPause() },
+                .clickable { onToggle() },
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (isPlaying) "暂停" else "播放",
                 tint = Color.White,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(iconSize)
             )
         }
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(buttonBox)
                 .clip(CircleShape)
-                .clickable { vm.next() },
+                .clickable { onNext() },
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Rounded.FastForward,
                 contentDescription = "下一首",
                 tint = Color.White,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(iconSize)
             )
         }
     }
