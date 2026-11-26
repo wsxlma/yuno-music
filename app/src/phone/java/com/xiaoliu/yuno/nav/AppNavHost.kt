@@ -14,6 +14,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -393,6 +394,8 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
             val t = (1f - p).coerceIn(0f, 1f)
             val barAlpha = (1f - (t - 0.35f) / 0.30f).coerceIn(0f, 1f)
             val pageAlpha = ((t - 0.35f) / 0.30f).coerceIn(0f, 1f)
+            // 只在跨过阈值时重组一次，不是每帧
+            val showPage by remember { derivedStateOf { sheetProgress.value < 0.72f } }
             // 圆角常驻：收起时正好是胶囊的 26dp，展开后仍是 26dp
             val cornerPx = with(density) { 26.dp.toPx() }
             Box(
@@ -412,13 +415,14 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                             translationY = dy
                         }
                 ) {
-                    // 正文（歌词页）：等到拉过一半才出现
+                    // 正文（歌词页）：拉过 28% 才开始组合。
+                    //   之前从第一帧就组合整页歌词 + 毛玻璃，每帧重组 → 拖动明显掉帧。
                     Box(
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer { alpha = pageAlpha }
                     ) {
-                        FullPlayerScreen(
+                        if (showPage) FullPlayerScreen(
                             vm = playerVm,
                             onClose = { closePlayer() },
                             modifier = Modifier.fillMaxSize(),
