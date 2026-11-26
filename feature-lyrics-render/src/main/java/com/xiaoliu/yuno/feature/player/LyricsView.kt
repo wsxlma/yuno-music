@@ -184,8 +184,8 @@ private val DEPTH_BLUR = 4.4.dp
 /** 等待球用的「·」：中文字体里偏小，单独放大；三颗中心间距按字号比例 */
 // 3.0.10-r：真机「三个特别小的点，观感极差」→ 放大到 2.6 倍字号（墨迹约 10dp），
 // 间距按**基础字号**算，不跟着放大倍数一起变宽。
-private const val DOT_FONT_SCALE = 2.6f
-private const val DOT_STEP_EM = 0.95f
+private const val DOT_FONT_SCALE = 3.4f
+private const val DOT_STEP_EM = 0.70f
 
 private fun lyricTextStyle(
     family: FontFamily?,
