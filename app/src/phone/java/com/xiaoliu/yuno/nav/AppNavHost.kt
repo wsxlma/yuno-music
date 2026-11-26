@@ -194,11 +194,12 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
         if (detailClosing) return
         detailClosing = true
         rootNav.popBackStack()
-        // 源卡片**立刻**显出来：它一直被详情页盖着，不存在"提前露馅"，
-        // 反而能保证落回那一帧底下就是卡片本身（不留渐变残影）
-        coverHandoff.hiddenKey = null
         scope.launch {
-            detailP.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = LinearEasing))
+            // 3.2.3-r：先缩到页面淡完的位置（p=0.12），这时才把源卡片放出来。
+            //   之前一按下就放 → 飞的封面底下还有一张卡片封面，两张叠着（真机已复现）。
+            detailP.animateTo(0.12f, tween((DETAIL_CLOSE_MS * 0.88f).toInt(), easing = LinearEasing))
+            coverHandoff.hiddenKey = null
+            detailP.animateTo(0f, tween((DETAIL_CLOSE_MS * 0.12f).toInt(), easing = LinearEasing))
             // 不要在这里把 detailClosing 置回 false：退栈的详情页还在组合里活几百毫秒，
             // 一置回 false 它的状态就跟着跳一下。下一次 openDetailProgress 会重置。
         }

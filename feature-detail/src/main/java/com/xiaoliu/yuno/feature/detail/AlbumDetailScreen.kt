@@ -2,6 +2,7 @@ package com.xiaoliu.yuno.feature.detail
 
 import com.xiaoliu.yuno.core.ui.transition.HeroBackdropImage
 import com.xiaoliu.yuno.core.ui.transition.reportCoverHeight
+import com.xiaoliu.yuno.core.ui.transition.LocalDetailClosing
 import com.xiaoliu.yuno.core.ui.transition.LocalDetailReveal
 import com.xiaoliu.yuno.core.ui.transition.detailReveal
 import androidx.compose.ui.unit.toSize
@@ -30,6 +31,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -100,7 +104,16 @@ fun AlbumDetailScreen(
                 )
             )
     ) {
+        val listState = rememberLazyListState()
+        val closingLambda = LocalDetailClosing.current
+        // 收起时立刻滚回顶部：一镜到底缩回的窗口里必须是封面，不能是当前滚到的曲目行
+        LaunchedEffect(Unit) {
+            snapshotFlow { closingLambda() }.collect { closing ->
+                if (closing) runCatching { listState.scrollToItem(0) }
+            }
+        }
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 168.dp)
         ) {

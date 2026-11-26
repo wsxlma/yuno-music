@@ -130,6 +130,9 @@ val LocalDetailReveal = staticCompositionLocalOf<() -> Float> { { 1f } }
  */
 val LocalDetailBackdrop = staticCompositionLocalOf<() -> Float> { { 1f } }
 
+/** 是否正在收起：详情页据此把列表滚回顶部，让缩回的窗口里始终是封面（而不是列表）。 */
+val LocalDetailClosing = staticCompositionLocalOf<() -> Boolean> { { false } }
+
 /** 跟着 [LocalDetailReveal] 淡入并轻微上移（绘制阶段读，不重组）。 */
 fun Modifier.detailReveal(): Modifier = composed {
     val reveal = LocalDetailReveal.current
@@ -190,7 +193,8 @@ fun ContainerTransformBox(
     CompositionLocalProvider(
         LocalDetailReveal provides reveal,
         LocalDetailBackdrop provides backdrop,
-        LocalDetailCoverHeight provides coverHolder
+        LocalDetailCoverHeight provides coverHolder,
+        LocalDetailClosing provides closing
     ) {
         Box(
             modifier
