@@ -159,7 +159,10 @@ private fun wrappedLineHeight(fontScale: Float): TextUnit {
  * 旧版三套参数各不相同（Light/Medium、0.51/2.046sp、100%/92%），每句开唱那一帧
  * 都从静态行切成逐字行 → 整句重排、字往右跳，最右边的字被挤出去切掉。
  */
-private const val LINE_WIDTH_FRACTION = 0.86f
+// 3.2.1-r：改回 100%（行本身已有 24dp 内边距）。
+//   0.86 时静态行与逐字行的可用宽度差了几像素，唱到那一句会突然折行
+//   ——「至少我很堅強我很坦蕩」一行 → 「坦蕩」被挤到第二行。
+private const val LINE_WIDTH_FRACTION = 1f
 private val LYRIC_LETTER_SPACING = 1.02.sp
 /**
  * 3.0.9-r：SemiBold 真机看「字太粗」，回到 Medium；
