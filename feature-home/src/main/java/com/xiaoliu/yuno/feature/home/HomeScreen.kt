@@ -444,6 +444,8 @@ private fun WeeklyFlowBackdrop(palette: ArtworkPalette, modifier: Modifier = Mod
 @Composable
 private fun WeeklyListenCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) {
     var bounds by remember { androidx.compose.runtime.mutableStateOf(Rect.Zero) }
+    // 一镜到底：飞行期间这张卡要留白（和其他卡片同一套 hiddenKey 逻辑）
+    val handoff = androidx.compose.runtime.compositionLocalOf<com.xiaoliu.yuno.core.ui.transition.CoverHandoff?> { null }.let { _ -> com.xiaoliu.yuno.core.ui.transition.LocalCoverHandoff.current }
     Column {
         SectionTitle(mix.title)
         // 背景色谱来自卡上这三张封面本身（3.0.8-r），不再写死墨绿
@@ -460,7 +462,11 @@ private fun WeeklyListenCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) 
                 .height(156.dp)
                 .onGloballyPositioned { bounds = Rect(it.positionInRoot(), it.size.toSize()) }
                 .clip(RoundedCornerShape(24.dp))
-                .clickable { onMixClick(mix, bounds) }
+                .graphicsLayer { alpha = if (handoff?.hiddenKey == mix.kind.name) 0f else 1f }
+                .clickable {
+                    handoff?.offer(mix.kind.name, bounds, mix.artworkUrl)
+                    onMixClick(mix, bounds)
+                }
         ) {
             // 流动底：三团取色缓慢漂移的径向光（不用高斯模糊，小卡上开销可以忽略）
             WeeklyFlowBackdrop(palette, Modifier.fillMaxSize())

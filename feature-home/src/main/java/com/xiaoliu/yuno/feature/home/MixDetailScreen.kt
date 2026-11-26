@@ -126,7 +126,7 @@ fun MixDetailScreen(
                             val palette = rememberMergedPalette(
                                 remember(mix) {
                                     (listOf(mix.artworkUrl) + mix.tracks.mapNotNull { it.artworkUrl })
-                                        .distinct().take(4)
+                                        .distinct().take(3)
                                 }
                             )
                             WeeklyGradientBackdrop(palette, Modifier.fillMaxSize())
@@ -139,8 +139,8 @@ fun MixDetailScreen(
                                 .background(
                                     Brush.verticalGradient(
                                         0f to theme.background.copy(alpha = 0.30f),
-                                        0.55f to theme.background.copy(alpha = 0.55f),
-                                        0.85f to theme.background.copy(alpha = 0.92f),
+                                        0.42f to theme.background.copy(alpha = 0.92f),
+                                        0.72f to theme.background,
                                         1f to theme.background
                                     )
                                 )

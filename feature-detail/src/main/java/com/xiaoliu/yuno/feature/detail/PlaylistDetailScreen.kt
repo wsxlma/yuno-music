@@ -195,8 +195,8 @@ private fun PldHero(
                     .background(
                         Brush.verticalGradient(
                             0f to theme.copy(alpha = 0.30f),
-                            0.55f to theme.copy(alpha = 0.55f),
-                            0.85f to theme.copy(alpha = 0.92f),
+                            0.42f to theme.copy(alpha = 0.92f),
+                            0.72f to theme,
                             1f to theme
                         )
                     )
