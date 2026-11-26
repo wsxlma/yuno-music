@@ -137,9 +137,13 @@ fun HomeScreen(
     var mixClosing by remember { mutableStateOf(false) }
 
     fun openMix(mix: HomeMix, rootRect: Rect) {
-        // 3.2.0-r：又改回「一律飞封面」。上一版图省事把拼贴卡的一镜到底整个去掉了，
-        //   那是偷懒 —— 正确做法是给这块单独设计展开态的封面（见 MixDetailScreen 的 WeeklyCollage）。
-        sourceRect = rootRect.takeIf { it.width > 1f && it.height > 1f }?.translate(-origin)
+        // 3.2.2-r：拼贴卡（最近七天）暂时不参与封面飞行。
+        //   它的展开态是 7 颗圆图的拼贴、卡片是宽扁的 3 颗，两者长宽比差太多，
+        //   直接共用一扇缩放窗会在缩回时把圆图挤成一团（真机已复现）。
+        //   要正确做，需要给这块单独一条"圆图位移"的动画（下一步），先把稳定版放上去。
+        val flatCard = rootRect.width > 1f && rootRect.height > 1f &&
+            rootRect.height / rootRect.width < 0.8f
+        sourceRect = rootRect.takeIf { !flatCard }?.translate(-origin)
         mixClosing = false
         openedKind = mix.kind
         mixScope.launch {
