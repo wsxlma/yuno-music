@@ -139,7 +139,7 @@ fun rememberArtworkPalette(artworkUrl: String?): ArtworkPalette {
 fun rememberMergedPalette(urls: List<String>): ArtworkPalette {
     val appContext = LocalContext.current.applicationContext
     val loader = remember { SingletonImageLoader.get(appContext) }
-    val key = remember(urls) { urls.filter { it.isNotBlank() }.distinct().take(4).joinToString("|") }
+    val key = remember(urls) { urls.filter { it.isNotBlank() }.distinct().take(5).joinToString("|") }
     var palette by remember(key) { mutableStateOf(ArtworkPalette.Fallback) }
 
     LaunchedEffect(key) {
@@ -163,7 +163,7 @@ fun rememberMergedPalette(urls: List<String>): ArtworkPalette {
  */
 private fun merge(parts: List<ArtworkPalette>): ArtworkPalette? {
     if (parts.isEmpty()) return null
-    val picked = ArrayList<Color>(4)
+    val picked = ArrayList<Color>(5)
     parts.forEach { p ->
         val c = if (p.vibrant.luminance() < 0.10f) p.dominant else p.vibrant
         if (picked.none { it.toArgb() == c.toArgb() }) picked += c

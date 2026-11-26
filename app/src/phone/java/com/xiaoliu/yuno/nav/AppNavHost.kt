@@ -202,11 +202,11 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
         detailClosing = true
         rootNav.popBackStack()
         scope.launch {
-            // 3.3.6-r：返回全程源卡必须继续藏着（真机明确要求：原位置不能提前出现一张底图）。
-            //   只在最后 3% 交接：此时飞行层已经缩到卡片矩形、和源卡是同一张图同一位置，
-            //   源卡 alpha 0→1 与飞行层 alpha 1→0 交叉，肉眼看不出切换，也不会留下黑帧。
+            // 3.3.7-r：源卡全程藏着，只在动画最后一帧交接。
+            //   最后一帧飞行层已经缩到卡片同一矩形、同一张图，切换看不出；
+            //   不再做 3% 淡入淡出（那仍然会让"另一张图"亮起来）。
             detailP.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = LinearEasing)) {
-                coverHandoff.reveal = ((0.03f - value) / 0.03f).coerceIn(0f, 1f)
+                if (value <= 0.002f) coverHandoff.reveal = 1f
             }
             coverHandoff.hiddenKey = null
             coverHandoff.reveal = 0f
@@ -409,16 +409,10 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                     .graphicsLayer {
                         val progress = sheetProgress.value
                         val win = PlayerSheet.window(capsule, progress, size.width, size.height)
-                        // 3.3.6-r：拉出过程中给足圆角。恒定 26dp 在大窗口上几乎看不出来，
-                        // 真机反馈"拉出来是大直角"；现在中段 42dp，收回到胶囊和铺满屏幕时各自归位。
-                        val corner = when {
-                            progress >= 0.999f -> cornerPx
-                            progress > 0.62f -> {
-                                val from = 42.dp.toPx()
-                                from + (cornerPx - from) * ((progress - 0.62f) / 0.38f)
-                            }
-                            else -> 42.dp.toPx() * (progress / 0.62f)
-                        }
+                        // 3.3.7-r：圆角不提前收 0。窗口顶边还离屏幕顶很远时一直保持 28dp，
+                        //   真机反馈"上拉时 Now Playing 顶部像被裁掉"就是因为中后段圆角被收没了。
+                        val corner = if (progress >= 0.995f) cornerPx
+                        else minOf(28.dp.toPx(), win.top)
                         shape = windowShape(win, corner)
                         clip = true
                     }

@@ -423,42 +423,8 @@ internal fun weeklyArtUrls(mix: HomeMix): List<String> =
  */
 @Composable
 internal fun WeeklyFlowBackdrop(palette: ArtworkPalette, modifier: Modifier = Modifier) {
-    val colors = remember(palette) {
-        val list = palette.swatches.map { it.color.boostSaturation(1.25f, 1.05f) }
-        if (list.size >= 3) list.take(3) else list + List(3 - list.size) { palette.dominant }
-    }
-    val transition = rememberInfiniteTransition(label = "weeklyFlow")
-    val t by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(7000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "weeklyFlowT"
-    )
-    Canvas(modifier) {
-        drawRect(Color.Black)
-        val w = size.width
-        val h = size.height
-        val twoPi = (2.0 * Math.PI).toFloat()
-        colors.forEachIndexed { i, c ->
-            val phase = i * 2.0944f
-            val cx = w * (0.32f + 0.30f * sin(twoPi * t + phase).toFloat())
-            val cy = h * (0.50f + 0.42f * cos(twoPi * (t * 0.73f) + phase * 1.3f).toFloat())
-            val r = maxOf(w, h) * (0.62f + 0.10f * i)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0f to c.copy(alpha = 0.92f),
-                    0.45f to c.copy(alpha = 0.55f),
-                    1f to Color.Transparent,
-                    center = Offset(cx, cy),
-                    radius = r
-                ),
-                radius = r,
-                center = Offset(cx, cy)
-            )
-        }
-        // 压一层很薄的暗，保证白字可读
-        drawRect(Color.Black.copy(alpha = 0.18f))
-    }
+    // 3.3.8-r：实现抽到 core-ui 的 FlowingArtworkBackdrop，主页与歌单墙共用同一套流动底。
+    com.xiaoliu.yuno.core.ui.component.FlowingArtworkBackdrop(palette, modifier)
 }
 
 /** 最近七天最常听：绿色主题卡，圆形头像 + 类似艺人文案。 */
