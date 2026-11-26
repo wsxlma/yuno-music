@@ -63,8 +63,10 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.xiaoliu.yuno.core.model.PlaylistDetail
 import com.xiaoliu.yuno.core.model.Track
+import com.xiaoliu.yuno.core.ui.component.FlowingArtworkBackdrop
 import com.xiaoliu.yuno.core.ui.component.GlassChip
 import com.xiaoliu.yuno.core.ui.component.GlassIconButton
+import com.xiaoliu.yuno.core.ui.component.rememberMergedPalette
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -112,21 +114,58 @@ fun PlaylistMarqueeOverlay(
     //   只剩一个箭头。现在把三排卡片标成采样源，玻璃浮层放在它的外面。
     val pageHaze = rememberHazeState()
 
+    // 3.3.8-r：底部三行 tab 栏的流动底色 —— 从歌单里稳定随机取 5 首，各出一团代表色。
+    //   用歌单 id 做随机种子：同一歌单每次进来颜色一致，不会重进一次换一套。
+    val flowUrls = remember(detail) {
+        val all = tracks.map { it.artworkUrl }.filter { it.isNotBlank() }.distinct()
+        if (all.size <= 5) all
+        else all.shuffled(kotlin.random.Random(detail.playlist.id.hashCode())).take(5)
+    }
+    val flowPalette = rememberMergedPalette(flowUrls)
+
     Box(Modifier.fillMaxSize()) {
-        // 底色层：不参与采样（纯色进了采样源只会让玻璃采到一片纯色）
+        // 采样源层：底色 + 底部流动底 + 三排卡片。玻璃浮层必须画在它的外面。
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color(0xFF070709))
-        )
-
-        // 内容层 = 采样源，画在玻璃元素的下面一层
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(bottom = bottomInset)
                 .hazeSource(pageHaze)
         ) {
+            // 底色层：不参与采样（纯色进了采样源只会让玻璃采到一片纯色）
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF070709))
+            )
+
+            // 底部三行（播放全部/随机播放 + 迷你控制栏 + 胶囊 Tab）的流动底。
+            //   顶边 44dp 渐变融进墙面深色，不留硬切线。
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(bottomInset + 118.dp)
+            ) {
+                FlowingArtworkBackdrop(flowPalette, Modifier.fillMaxSize())
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color(0xFF070709),
+                                1f to Color.Transparent
+                            )
+                        )
+                )
+            }
+
+            // 内容层：三排卡片
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(bottom = bottomInset)
+            ) {
             BoxWithConstraints(
                 Modifier
                     .weight(1f)
@@ -182,6 +221,7 @@ fun PlaylistMarqueeOverlay(
             // 胶囊：单独一条带，与上面的卡、下面的迷你条都留空隙
             // 给浮层胶囊留出占位：12dp 空档 + 胶囊 52dp + 10dp 空档
             Spacer(Modifier.height(74.dp))
+            }
         }
 
         // 两个胶囊必须是**玻璃浮层**，而且必须在采样源外面 ——
