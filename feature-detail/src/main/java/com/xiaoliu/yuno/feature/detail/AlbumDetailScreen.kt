@@ -99,7 +99,7 @@ fun AlbumDetailScreen(
             .background(
                 Brush.verticalGradient(
                     0f to theme.backgroundTop,
-                    0.42f to theme.background,
+                    0.55f to theme.backgroundTop,
                     1f to theme.background
                 )
             )
@@ -216,8 +216,10 @@ private fun CollectionHero(
                     .background(
                         Brush.verticalGradient(
                             0f to theme.copy(alpha = 0.30f),
-                            0.42f to theme.copy(alpha = 0.92f),
-                            0.72f to theme,
+                            // 3.3.5-r：实底再往后挪，封面 70%→100% 渐隐时下面还能看到模糊图，
+                            // 而不是提前被主题纯色盖成一条黑带。
+                            0.62f to theme.copy(alpha = 0.45f),
+                            0.90f to theme.copy(alpha = 0.90f),
                             1f to theme
                         )
                     )
@@ -239,7 +241,7 @@ private fun CollectionHero(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0f to Color.Black,
-                                0.70f to Color.Black,
+                                0.74f to Color.Black,
                                 1f to Color.Black.copy(alpha = 1f - detailMask().coerceIn(0f, 1f))
                             ),
                             blendMode = BlendMode.DstIn

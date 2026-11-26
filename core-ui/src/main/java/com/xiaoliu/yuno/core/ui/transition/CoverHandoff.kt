@@ -1,6 +1,7 @@
 package com.xiaoliu.yuno.core.ui.transition
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,12 @@ class CoverHandoff {
      * 卡片读到自己的 key 就 alpha = 0 —— 返回时不再「飞回来的图和原图叠在一起再卡一下」。
      */
     var hiddenKey by mutableStateOf<String?>(null)
+
+    /**
+     * 关闭最后 12% 的源卡渐显进度：0 = 完全隐藏，1 = 完全是源卡。
+     * 飞行层在 p→0 时 alpha 同步降到 0，二者交叉，避免封面位置出现一帧黑底/边框突现。
+     */
+    var reveal by mutableFloatStateOf(0f)
 
     fun offer(key: String, rect: Rect, url: String) {
         if (rect.width < 2f || rect.height < 2f || url.isBlank()) return

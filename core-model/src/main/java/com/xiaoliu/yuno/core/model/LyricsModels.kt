@@ -43,4 +43,4 @@ data class Lyrics(
     val validTimeline: Boolean = true
 )
 
-enum class LyricsSource { APPLE_TTML, LRCLIB_ENHANCED, LRCLIB_LRC, NETEASE, NONE }
+enum class LyricsSource { APPLE_TTML, LRCLIB_ENHANCED, LRCLIB_LRC, NETEASE, QQ, NONE }

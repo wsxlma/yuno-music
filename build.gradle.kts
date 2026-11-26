@@ -10,3 +10,10 @@ plugins {
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
 }
+
+// 本机多次出现测试 worker 默认 G1 预留虚拟内存失败；统一限制测试 JVM 堆，保证 CI/本机都可复现。
+allprojects {
+    tasks.withType<org.gradle.api.tasks.testing.Test> {
+        jvmArgs("-Xmx512m", "-XX:+UseSerialGC")
+    }
+}

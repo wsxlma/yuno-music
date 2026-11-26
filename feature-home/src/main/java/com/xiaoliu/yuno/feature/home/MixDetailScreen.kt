@@ -86,14 +86,30 @@ fun MixDetailScreen(
     /** 顶部大图在根坐标里的矩形（位置 + 尺寸，不被滚动裁剪），作为共享封面的终点。 */
     onHeroBounds: (androidx.compose.ui.geometry.Rect) -> Unit = {}
 ) {
-    val palette = rememberArtworkPalette(mix.artworkUrl)
-    val theme = com.xiaoliu.yuno.core.ui.theme.ArtworkTheme.from(palette.edge)
+    val singlePalette = rememberArtworkPalette(mix.artworkUrl)
+    // 3.2.9-r：最近七天页必须和卡面用同一批封面（weeklyArtUrls），
+    // 主题色也从这三张的合并色板里挑，不能再退回单张封面。
+    val weeklyUrls = remember(mix) { weeklyArtUrls(mix) }
+    val weeklyPalette = rememberMergedPalette(weeklyUrls)
+    val isWeekly = mix.kind == HomeMixKind.WEEKLY
+    val themeSeed = if (isWeekly) {
+        weeklyPalette.swatches.maxByOrNull { it.color.chroma() }?.color ?: weeklyPalette.edge
+    } else {
+        singlePalette.edge
+    }
+    val theme = com.xiaoliu.yuno.core.ui.theme.ArtworkTheme.from(themeSeed)
 
-    com.xiaoliu.yuno.core.ui.theme.ProvideArtworkTheme(palette.edge) {
+    com.xiaoliu.yuno.core.ui.theme.ProvideArtworkTheme(themeSeed) {
     Box(
         modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(0f to theme.backgroundTop, 0.4f to theme.background, 1f to theme.background))
+            .background(
+                Brush.verticalGradient(
+                    0f to theme.backgroundTop,
+                    0.55f to theme.backgroundTop,
+                    1f to theme.background
+                )
+            )
     ) {
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -123,27 +139,31 @@ fun MixDetailScreen(
                         if (mix.kind == HomeMixKind.WEEKLY) {
                             // 3.2.7-r：展开态的底跟卡片一样是**多封面取色 + 流动**，
                             //   不再退回"单张封面 + 高斯模糊"——那正是放大后观感断层的原因。
-                            val palette = rememberMergedPalette(
-                                remember(mix) {
-                                    (listOf(mix.artworkUrl) + mix.tracks.mapNotNull { it.artworkUrl })
-                                        .distinct().take(3)
-                                }
-                            )
-                            WeeklyGradientBackdrop(palette, Modifier.fillMaxSize())
+                            WeeklyFlowBackdrop(weeklyPalette, Modifier.fillMaxSize())
                         } else {
                             HeroBackdropImage(mix.artworkUrl, Modifier.fillMaxSize())
+                        }
+                        val heroScrim = if (isWeekly) {
+                            // 顶部先露出卡片自己的三团颜色，往下再收进主题底。
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                // 3.3.5-r：实底后移，封面渐隐时仍能看到模糊图。
+                                0.62f to theme.background.copy(alpha = 0.30f),
+                                0.90f to theme.background.copy(alpha = 0.90f),
+                                1f to theme.background
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                0f to theme.background.copy(alpha = 0.30f),
+                                0.62f to theme.background.copy(alpha = 0.45f),
+                                0.90f to theme.background.copy(alpha = 0.90f),
+                                1f to theme.background
+                            )
                         }
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        0f to theme.background.copy(alpha = 0.30f),
-                                        0.42f to theme.background.copy(alpha = 0.92f),
-                                        0.72f to theme.background,
-                                        1f to theme.background
-                                    )
-                                )
+                                .background(heroScrim)
                         )
                         Box(
                             Modifier
@@ -156,7 +176,7 @@ fun MixDetailScreen(
                                     drawRect(
                                         brush = Brush.verticalGradient(
                                             0f to Color.Black,
-                                            0.70f to Color.Black,
+                                            0.74f to Color.Black,
                                             1f to Color.Black.copy(alpha = 1f - detailMask().coerceIn(0f, 1f))
                                         ),
                                         blendMode = BlendMode.DstIn
@@ -336,7 +356,7 @@ private fun WeeklyGradientBackdrop(
 @Composable
 private fun WeeklyCollage(mix: HomeMix, reveal: () -> Float) {
     val urls = remember(mix) {
-        (listOf(mix.artworkUrl) + mix.tracks.mapNotNull { it.artworkUrl })
+        (weeklyArtUrls(mix) + mix.tracks.mapNotNull { it.artworkUrl })
             .distinct()
             .take(7)
             .ifEmpty { listOf(mix.artworkUrl) }
@@ -401,6 +421,9 @@ private fun CircleButton(onClick: () -> Unit, content: @Composable () -> Unit) {
 }
 
 private fun Color.darken(factor: Float) = Color(red * factor, green * factor, blue * factor, alpha)
+
+/** 取三张合并色板里“最不像灰”的一色当主题种子。 */
+private fun Color.chroma(): Float = maxOf(red, green, blue) - minOf(red, green, blue)
 
 private fun Color.lighten(amount: Float) = Color(
     (red + (1f - red) * amount).coerceIn(0f, 1f),

@@ -107,10 +107,13 @@ object ContainerTransform {
         val c = ph.cover
         val s0 = startScale(card, w)
         val sc = s0 + (1f - s0) * c
-        val ty = (card.center.y - s0 * w / 2f) * (1f - c)
+        // ⚠️ 与内层 content 的 translationY 必须用**同一个封面真实高度**。
+        // 旧版这里用屏宽 w，内层却用 coverH，竖版封面时窗口下沿和实际内容底边对不上，
+        // 返回落地那一下就会跳 3~4px。
+        val coverH = if (coverHeight > 0f) coverHeight else w
+        val ty = (card.center.y - s0 * coverH / 2f) * (1f - c)
         val pageBottom = ty + sc * h
         // 封面底边：用**封面真实高度**（竖版封面比屏宽高），未知时退回屏宽
-        val coverH = if (coverHeight > 0f) coverHeight else w
         val coverBottom = lerp(card.bottom, coverH, c)
         // 前半程窗口就停在封面底边（只见封面），最后一段才往屏幕底展开。
         // ⚠️ 铺满时必须等于 h：3.0.8-r 停在封面底边 → 整页被裁只剩封面。
@@ -221,8 +224,9 @@ fun ContainerTransformBox(
                     //   而退栈的详情页还会再被组合几百毫秒 → alpha 跳回 1 →
                     //   "一下有渐变、一下没有、抽好几下"。现在 p 单调，不可能反复。
                     alpha = (p / 0.12f).coerceIn(0f, 1f)
-                    // 飞行时给一点浮起感，落地时收回 0（与卡片一致）
-                    shadowElevation = 10.dp.toPx() * (1f - ph.cover) * ph.cover * 4f
+                    // 3.3.3-r：飞行中不挂阴影。动态 R 角窗口每帧都在变，
+                    // 阴影会让这一层反复离屏重绘，是一镜到底掉帧的来源之一。
+                    shadowElevation = 0f
                     val s = 1f - 0.1f * back
                     scaleX = s
                     scaleY = s
