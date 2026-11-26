@@ -153,6 +153,8 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
     val isPlaying by playerVm.isPlayingFlow.collectAsStateWithLifecycle(initialValue = false)
     // 审计 #4：旧法 remember{} 首帧可能取到 0 且永远是 0；Compose insets 会随分发重组更新。
     val statusBarTopPx = WindowInsets.statusBars.getTop(LocalDensity.current)
+    // 播放页隐藏状态栏后 insets 归零；共享头部必须用播放页自己记录的进入时高度。
+    var playerStatusBarTopPx by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -198,16 +200,16 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
     fun closeDetail() {
         if (detailClosing) return
         detailClosing = true
-        // 3.3.5-r：源卡在返回一开始就留在原位，不要再等退栈后 onDispose 去清 hiddenKey。
-        //   旧路径最后几帧：飞行层 alpha 已降到 0，源卡仍被 hiddenKey 藏成 0 →
-        //   卡片矩形直接露出主页黑底（真机就是"封面位置闪一下黑，再亮"）。
-        //   现在飞行层是同一张图、同一矩形，直接淡到下面的源卡上：
-        //   两者像素一致，既没有黑缝，也不会像双 alpha 交叉那样中途整体偏暗。
-        coverHandoff.hiddenKey = null
-        coverHandoff.reveal = 0f
         rootNav.popBackStack()
         scope.launch {
-            detailP.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = LinearEasing))
+            // 3.3.6-r：返回全程源卡必须继续藏着（真机明确要求：原位置不能提前出现一张底图）。
+            //   只在最后 3% 交接：此时飞行层已经缩到卡片矩形、和源卡是同一张图同一位置，
+            //   源卡 alpha 0→1 与飞行层 alpha 1→0 交叉，肉眼看不出切换，也不会留下黑帧。
+            detailP.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = LinearEasing)) {
+                coverHandoff.reveal = ((0.03f - value) / 0.03f).coerceIn(0f, 1f)
+            }
+            coverHandoff.hiddenKey = null
+            coverHandoff.reveal = 0f
             // 不要在这里把 detailClosing 置回 false：退栈的详情页还在组合里活几百毫秒，
             // 一置回 false 它的状态就跟着跳一下。下一次 openDetailProgress 会重置。
         }
@@ -407,7 +409,17 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                     .graphicsLayer {
                         val progress = sheetProgress.value
                         val win = PlayerSheet.window(capsule, progress, size.width, size.height)
-                        shape = windowShape(win, cornerPx)
+                        // 3.3.6-r：拉出过程中给足圆角。恒定 26dp 在大窗口上几乎看不出来，
+                        // 真机反馈"拉出来是大直角"；现在中段 42dp，收回到胶囊和铺满屏幕时各自归位。
+                        val corner = when {
+                            progress >= 0.999f -> cornerPx
+                            progress > 0.62f -> {
+                                val from = 42.dp.toPx()
+                                from + (cornerPx - from) * ((progress - 0.62f) / 0.38f)
+                            }
+                            else -> 42.dp.toPx() * (progress / 0.62f)
+                        }
+                        shape = windowShape(win, corner)
                         clip = true
                     }
             ) {
@@ -429,7 +441,8 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                         vm = playerVm,
                         onClose = { closePlayer() },
                         modifier = Modifier.fillMaxSize(),
-                        heroProgress = { sheetProgress.value }
+                        heroProgress = { sheetProgress.value },
+                        onStatusBarTopPx = { playerStatusBarTopPx = it }
                     )
                 }
             }
@@ -445,14 +458,16 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                 Rect(b.left + pad, b.top + pad, b.left + pad + side, b.top + pad + side)
             }
             if (start != null) {
+                val top = if (sheetVisible) playerStatusBarTopPx.toFloat()
+                else statusBarTopPx.toFloat()
                 PlayerHeroHeader(
                     track = hero,
                     start = start,
                     endLeftPx = with(density) { 20.dp.toPx() },
-                    endTopPx = statusBarTopPx.toFloat() + with(density) { 14.dp.toPx() },
+                    endTopPx = top + with(density) { 14.dp.toPx() },
                     endCoverPx = with(density) { 62.dp.toPx() },
                     endTextX = with(density) { 96.dp.toPx() },
-                    endTextCenterY = statusBarTopPx.toFloat() + with(density) { 45.dp.toPx() },
+                    endTextCenterY = top + with(density) { 45.dp.toPx() },
                     screenWidthPx = screenWidthPx,
                     progress = { sheetProgress.value }
                 )

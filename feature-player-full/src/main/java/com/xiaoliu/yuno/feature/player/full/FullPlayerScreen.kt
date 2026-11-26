@@ -155,7 +155,10 @@ fun FullPlayerScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     /** 0 = 全屏，1 = 正在迷你胶囊的位置；lambda 只在绘制阶段读取，避免整页逐帧重组。 */
-    heroProgress: () -> Float = { 0f }
+    heroProgress: () -> Float = { 0f },
+    /** 把"进入时记录的状态栏高度"报给根层共享头部：隐藏状态栏后 insets 会归零，
+     *  两边必须用同一个基准，否则快到顶时共享封面会突然上跳 24dp、和顶栏那份叠成两套。 */
+    onStatusBarTopPx: (Int) -> Unit = {}
 ) {
     val track by vm.trackFlow.collectAsStateWithLifecycle(initialValue = null)
 
@@ -215,6 +218,7 @@ fun FullPlayerScreen(
             ?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
     }
     val statusBarTopDp = with(LocalDensity.current) { statusBarTopPx.toDp() }
+    LaunchedEffect(statusBarTopPx) { onStatusBarTopPx(statusBarTopPx) }
     val lyrics by vm.lyrics.collectAsStateWithLifecycle()
     val lyricsLoading by vm.lyricsLoading.collectAsStateWithLifecycle()
     val palette = rememberArtworkPalette(track?.artworkUrl)

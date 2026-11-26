@@ -100,14 +100,23 @@ fun PlaylistDetailScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to pageTheme.backgroundTop,
-                        0.55f to pageTheme.backgroundTop,
-                        1f to YunoInk
+                .background(pageTheme.background)
+        ) {
+            // 3.3.6-r：与专辑页同一套修法——模糊底图整页常驻，不跟列表滚走。
+            HeroBackdropImage(detail?.playlist?.artworkUrl.orEmpty(), Modifier.fillMaxSize())
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to pageTheme.background.copy(alpha = 0.50f),
+                            0.20f to pageTheme.background.copy(alpha = 0.55f),
+                            0.55f to pageTheme.background.copy(alpha = 0.68f),
+                            1f to pageTheme.background.copy(alpha = 0.84f)
+                        )
                     )
-                )
-        )
+            )
+        }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -188,19 +197,6 @@ private fun PldHero(
                 .height(coverHeight + 48.dp)
                 .clipToBounds()
         ) {
-            HeroBackdropImage(artworkUrl, Modifier.fillMaxSize())
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to theme.copy(alpha = 0.30f),
-                            0.62f to theme.copy(alpha = 0.45f),
-                            0.90f to theme.copy(alpha = 0.90f),
-                            1f to theme
-                        )
-                    )
-            )
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -212,7 +208,7 @@ private fun PldHero(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0f to Color.Black,
-                                0.74f to Color.Black,
+                                0.70f to Color.Black,
                                 1f to Color.Black.copy(alpha = 1f - detailMask().coerceIn(0f, 1f))
                             ),
                             blendMode = BlendMode.DstIn

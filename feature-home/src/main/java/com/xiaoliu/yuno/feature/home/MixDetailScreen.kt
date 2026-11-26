@@ -103,14 +103,27 @@ fun MixDetailScreen(
     Box(
         modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    0f to theme.backgroundTop,
-                    0.55f to theme.backgroundTop,
-                    1f to theme.background
-                )
-            )
+            .background(theme.background)
     ) {
+        // 3.3.6-r：模糊底图整页常驻，不跟列表滚走（与专辑页/歌单页同一套修法）。
+        //   weekly 保持自己的多封面流动底，其它 Mix 用封面重模糊。
+        if (isWeekly) {
+            WeeklyFlowBackdrop(weeklyPalette, Modifier.fillMaxSize())
+        } else {
+            HeroBackdropImage(mix.artworkUrl, Modifier.fillMaxSize())
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to theme.background.copy(alpha = 0.50f),
+                        0.20f to theme.background.copy(alpha = 0.55f),
+                        0.55f to theme.background.copy(alpha = 0.68f),
+                        1f to theme.background.copy(alpha = 0.84f)
+                    )
+                )
+        )
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 160.dp)
@@ -136,35 +149,8 @@ fun MixDetailScreen(
                             .height(coverHeight + 48.dp)
                             .clipToBounds()
                     ) {
-                        if (mix.kind == HomeMixKind.WEEKLY) {
-                            // 3.2.7-r：展开态的底跟卡片一样是**多封面取色 + 流动**，
-                            //   不再退回"单张封面 + 高斯模糊"——那正是放大后观感断层的原因。
-                            WeeklyFlowBackdrop(weeklyPalette, Modifier.fillMaxSize())
-                        } else {
-                            HeroBackdropImage(mix.artworkUrl, Modifier.fillMaxSize())
-                        }
-                        val heroScrim = if (isWeekly) {
-                            // 顶部先露出卡片自己的三团颜色，往下再收进主题底。
-                            Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                // 3.3.5-r：实底后移，封面渐隐时仍能看到模糊图。
-                                0.62f to theme.background.copy(alpha = 0.30f),
-                                0.90f to theme.background.copy(alpha = 0.90f),
-                                1f to theme.background
-                            )
-                        } else {
-                            Brush.verticalGradient(
-                                0f to theme.background.copy(alpha = 0.30f),
-                                0.62f to theme.background.copy(alpha = 0.45f),
-                                0.90f to theme.background.copy(alpha = 0.90f),
-                                1f to theme.background
-                            )
-                        }
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .background(heroScrim)
-                        )
+                        // hero 里不再画自己的模糊底/实底 scrim：底图已经在整页层常驻，
+                        // 这里再画一份就会出现"滚走一块、下面又一块"的硬接缝。
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -176,7 +162,7 @@ fun MixDetailScreen(
                                     drawRect(
                                         brush = Brush.verticalGradient(
                                             0f to Color.Black,
-                                            0.74f to Color.Black,
+                                            0.70f to Color.Black,
                                             1f to Color.Black.copy(alpha = 1f - detailMask().coerceIn(0f, 1f))
                                         ),
                                         blendMode = BlendMode.DstIn
