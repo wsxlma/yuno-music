@@ -136,7 +136,7 @@ fun MixDetailScreen(
                                         brush = Brush.verticalGradient(
                                             0f to Color.Black,
                                             0.70f to Color.Black,
-                                            1f to Color.Transparent
+                                            1f to Color.Black.copy(alpha = 1f - detailMask().coerceIn(0f, 1f))
                                         ),
                                         blendMode = BlendMode.DstIn
                                     )
