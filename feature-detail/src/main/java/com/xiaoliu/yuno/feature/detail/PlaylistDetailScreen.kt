@@ -2,6 +2,7 @@ package com.xiaoliu.yuno.feature.detail
 
 import com.xiaoliu.yuno.core.ui.transition.HeroBackdropImage
 import com.xiaoliu.yuno.core.ui.transition.reportCoverHeight
+import com.xiaoliu.yuno.core.ui.transition.LocalDetailClosing
 import com.xiaoliu.yuno.core.ui.transition.LocalDetailReveal
 import com.xiaoliu.yuno.core.ui.transition.detailReveal
 import coil3.compose.AsyncImage
