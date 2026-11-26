@@ -394,10 +394,13 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
             val (dx, dy) = PlayerSheet.offset(capsule, p)
             // t：0 = 完全收起（就是那颗胶囊），1 = 铺满
             val t = (1f - p).coerceIn(0f, 1f)
-            val barAlpha = (1f - (t - 0.35f) / 0.30f).coerceIn(0f, 1f)
-            val pageAlpha = ((t - 0.35f) / 0.30f).coerceIn(0f, 1f)
-            // 只在跨过阈值时重组一次，不是每帧
-            val showPage by remember { derivedStateOf { sheetProgress.value < 0.72f } }
+            // 3.2.4-r：从**第一帧**就画播放页（真机：前一版前 28% 整片透明，
+            //   连原来那张跟着手走的封面都没了）。迷你条此时已让位，所以只有一份。
+            //   透明度只在最末尾 8% 快速起一下，避免 t=0 时硬切。
+            // 收起态（p≈1）不画整页：那时窗口里露出来的是播放页顶栏（62dp 封面 + 20sp 标题），
+            // 比迷你胶囊高一大截，看着就是"迷你条突然变高变胖"。
+            // 让它在最末 8% 才淡入，同时把真正的迷你条放回来 —— 两者在同一矩形上交接。
+            val pageAlpha = ((0.92f - p) / 0.08f).coerceIn(0f, 1f)
             // 圆角常驻：收起时正好是胶囊的 26dp，展开后仍是 26dp
             val cornerPx = with(density) { 26.dp.toPx() }
             Box(
@@ -424,7 +427,7 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                             .fillMaxSize()
                             .graphicsLayer { alpha = pageAlpha }
                     ) {
-                        if (showPage) FullPlayerScreen(
+                        FullPlayerScreen(
                             vm = playerVm,
                             onClose = { closePlayer() },
                             modifier = Modifier.fillMaxSize(),
@@ -497,7 +500,7 @@ private fun MainShell(
                         modifier = Modifier.graphicsLayer {
                             // 播放页一出现，原位置的胶囊立刻让位（同一矩形、同一张封面，
                             // 看起来就是它被拉起来），不允许两份同时在场
-                            alpha = if (sheetOpen) 0f else 1f
+                            alpha = if (sheetOpen && sheetCover > 0.16f) 0f else 1f
                         },
                         onDragUpdate = onMiniDrag,
                         onDragEnd = onMiniDragEnd,
