@@ -9,6 +9,12 @@ import org.junit.Test
 class LyricsWordLevelTest {
     private fun wordLine(text: String) = LyricLine(
         startMs = 0L,
+        words = text.mapIndexed { i, c -> Word(c.toString(), i * 200L, i * 200L + 200L) },
+        isLineLevel = false
+    )
+
+    private fun singleSegmentLine(text: String) = LyricLine(
+        startMs = 0L,
         words = listOf(Word(text, 0L, 500L)),
         isLineLevel = false
     )
@@ -28,10 +34,15 @@ class LyricsWordLevelTest {
     }
 
     @Test fun majorityWordLinesAccepted() {
-        assertTrue(isWordLevel(listOf(wordLine("一"), wordLine("二"), lineLevel("三"))))
+        assertTrue(isWordLevel(listOf(wordLine("一二"), wordLine("三四"), lineLevel("五"))))
     }
 
     @Test fun fewEnhancedLinesRejected() {
         assertFalse(isWordLevel(listOf(wordLine("一"), lineLevel("二"), lineLevel("三"))))
+    }
+
+    @Test fun singleSegmentLinesAreNotWordLevel() {
+        // QQ 只给整行一个时间片段时，不能当逐字
+        assertFalse(isWordLevel(listOf(singleSegmentLine("晴天"), singleSegmentLine("周杰伦"))))
     }
 }

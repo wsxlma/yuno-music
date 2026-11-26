@@ -29,7 +29,15 @@ object QrcParser {
                 plainStart = match.range.last + 1
             }
             if (words.isNotEmpty()) {
-                out += LyricLine(startMs = lineStart, words = words, isLineLevel = false)
+                // 3.4.0-r：只有一段时间的 QRC 行本质是**行级**（整行一个"字"）。
+                //   以前一律标 isLineLevel=false，isWordLevel() 就把这种 QQ 歌词误判成逐字，
+                //   AUTO 直接采用 → 逐字渲染器只有单字、行级渲染器又不接管，真机就是两边都不显示。
+                //   现在单片段行按行级存，AUTO 会继续去 Apple 找真正的逐字；真没逐字时也能按行显示。
+                out += LyricLine(
+                    startMs = lineStart,
+                    words = words,
+                    isLineLevel = words.size <= 1
+                )
             }
         }
         return out.ifEmpty { null }

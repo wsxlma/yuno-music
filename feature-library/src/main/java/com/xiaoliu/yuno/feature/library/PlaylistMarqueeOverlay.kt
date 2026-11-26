@@ -137,27 +137,16 @@ fun PlaylistMarqueeOverlay(
                     .background(Color(0xFF070709))
             )
 
-            // 底部三行（播放全部/随机播放 + 迷你控制栏 + 胶囊 Tab）的流动底。
-            //   顶边 44dp 渐变融进墙面深色，不留硬切线。
+            // 3.3.9-r：只渲染底部 tab 区（播放全部/随机播放 + 迷你控制栏 + 胶囊 Tab）。
+            //   歌曲墙背后保持纯黑；和最后一排卡之间留 3dp 黑线（≈ 卡与卡之间的缝宽）。
+            //   没有迷你条时 bottomInset 自然变小，这里就只剩两栏的高度。
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(bottomInset + 118.dp)
+                    .height(bottomInset + 71.dp)
             ) {
                 FlowingArtworkBackdrop(flowPalette, Modifier.fillMaxSize())
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .align(Alignment.TopCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color(0xFF070709),
-                                1f to Color.Transparent
-                            )
-                        )
-                )
             }
 
             // 内容层：三排卡片

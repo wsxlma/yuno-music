@@ -413,12 +413,19 @@ class LyricsRepository(
 // ============================================================================
 
 /**
- * 严格逐字判定：至少 60% 的有效行是逐字行，不能把只含一两行增强标记的行级歌词误判为逐字。
+ * 严格逐字判定：至少 60% 的有效行是**多词**逐字行。
+ *
+ * 3.4.0-r：一行只有一个时间片段（整行一个"字"）本质是行级——QQ 有些歌就是这种 QRC，
+ * 旧判定只看 `!isLineLevel && words.isNotEmpty()`，把它误当逐字 → AUTO 直接采用，
+ * 逐字渲染器只有单字、行级渲染器又不接管，真机表现为"逐行、逐字都不显示"。
+ * 现在单片段行不再计入逐字行。
  */
 internal fun isWordLevel(lines: List<LyricLine>): Boolean {
     val meaningful = lines.filter { it.plainText.isNotBlank() }
     if (meaningful.isEmpty()) return false
-    val wordLines = meaningful.count { !it.isLineLevel && it.words.isNotEmpty() }
+    val wordLines = meaningful.count { line ->
+        !line.isLineLevel && line.words.count { it.text.isNotBlank() } >= 2
+    }
     val threshold = kotlin.math.ceil(meaningful.size * 0.6).toInt().coerceAtLeast(1)
     return wordLines >= threshold
 }
