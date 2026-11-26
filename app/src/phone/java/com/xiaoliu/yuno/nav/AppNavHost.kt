@@ -297,7 +297,8 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                     onMiniBounds = { miniBounds = it },
                     onMiniCoverBounds = { miniCoverBounds = it },
                     // 只在播放页存在期间推底栏；关掉后归零，不能把底栏永久顶下去
-                    sheetCover = if (sheetVisible) 1f - sheetProgress.value else 0f
+                    sheetCover = if (sheetVisible) 1f - sheetProgress.value else 0f,
+                    sheetOpen = sheetVisible
                 )
                 }
             }
@@ -429,35 +430,6 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
                             heroProgress = 0f
                         )
                     }
-                    // 3.2.0-r：拉起来的**就是迷你条本身**（同一个 MiniBarRow），
-                    //   不是另画一份。它从胶囊的 64dp 长到播放页顶栏的高度，
-                    //   封面、字号、按钮一起连续变大，过半后才交给正文。
-                    val barH = 64.dp + (with(density) { statusBarTopPx.toDp() } + 84.dp - 64.dp) * t
-                    heroTrack?.let { track ->
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(barH)
-                                .graphicsLayer { alpha = barAlpha }
-                        ) {
-                            MiniBarRow(
-                                track = track,
-                                isPlaying = isPlaying,
-                                onToggle = { playerVm.togglePlayPause() },
-                                onNext = { playerVm.next() },
-                                coverSize = (40 + 22 * t).dp,
-                                coverCorner = (11 + 3 * t).dp,
-                                startPad = (12 + 8 * t).dp,
-                                endPad = (10 + 12 * t).dp,
-                                gap = (11 + 5 * t).dp,
-                                titleSize = (15 + 6 * t).sp,
-                                artistSize = (12 + 3 * t).sp,
-                                buttonBox = (44 + 4 * t).dp,
-                                iconSize = (28 + 2 * t).dp,
-                                modifier = Modifier.align(Alignment.CenterStart)
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -486,7 +458,9 @@ private fun MainShell(
     onMiniDragEnd: (Float) -> Unit = {},
     onMiniBounds: ((Rect) -> Unit)? = null,
     onMiniCoverBounds: ((Rect) -> Unit)? = null,
-    sheetCover: Float = 0f
+    sheetCover: Float = 0f,
+    /** 播放页是否在场：在场时主壳的迷你条一律让位（避免和播放页顶栏叠成两份） */
+    sheetOpen: Boolean = false
 ) {
     val hazeState = rememberHazeState()
     val innerNav = rememberNavController()
@@ -522,7 +496,7 @@ private fun MainShell(
                         modifier = Modifier.graphicsLayer {
                             // 播放页一出现，原位置的胶囊立刻让位（同一矩形、同一张封面，
                             // 看起来就是它被拉起来），不允许两份同时在场
-                            alpha = if (sheetCover > 0.001f) 0f else 1f
+                            alpha = if (sheetOpen) 0f else 1f
                         },
                         onDragUpdate = onMiniDrag,
                         onDragEnd = onMiniDragEnd,
