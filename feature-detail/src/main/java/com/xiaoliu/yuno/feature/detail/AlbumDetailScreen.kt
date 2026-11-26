@@ -96,14 +96,25 @@ fun AlbumDetailScreen(
     Box(
         modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    0f to theme.backgroundTop,
-                    0.55f to theme.backgroundTop,
-                    1f to theme.background
-                )
-            )
+            .background(theme.background)
     ) {
+        // 3.3.6-r：模糊底图改成整页常驻，不再塞在 hero 里。
+        //   旧版模糊只活在头部那块（高 = 封面 + 48dp），列表一滚就跟着滚走，
+        //   它底下的硬边和接近纯黑的主题底色立刻变成"大黑边"。
+        //   现在底图铺满整页、不随列表滚动，列表文字直接浮在模糊图上。
+        HeroBackdropImage(detail?.album?.artworkUrl.orEmpty(), Modifier.fillMaxSize())
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to theme.background.copy(alpha = 0.50f),
+                        0.20f to theme.background.copy(alpha = 0.55f),
+                        0.55f to theme.background.copy(alpha = 0.68f),
+                        1f to theme.background.copy(alpha = 0.84f)
+                    )
+                )
+        )
         val listState = rememberLazyListState()
         val closingLambda = LocalDetailClosing.current
         // 收起时立刻滚回顶部：一镜到底缩回的窗口里必须是封面，不能是当前滚到的曲目行
@@ -209,21 +220,6 @@ private fun CollectionHero(
                 .height(coverHeight + 48.dp)
                 .clipToBounds()
         ) {
-            HeroBackdropImage(artworkUrl, Modifier.fillMaxSize())
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to theme.copy(alpha = 0.30f),
-                            // 3.3.5-r：实底再往后挪，封面 70%→100% 渐隐时下面还能看到模糊图，
-                            // 而不是提前被主题纯色盖成一条黑带。
-                            0.62f to theme.copy(alpha = 0.45f),
-                            0.90f to theme.copy(alpha = 0.90f),
-                            1f to theme
-                        )
-                    )
-            )
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -241,7 +237,7 @@ private fun CollectionHero(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0f to Color.Black,
-                                0.74f to Color.Black,
+                                0.70f to Color.Black,
                                 1f to Color.Black.copy(alpha = 1f - detailMask().coerceIn(0f, 1f))
                             ),
                             blendMode = BlendMode.DstIn
