@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.BoxWithConstraints
+import com.xiaoliu.yuno.core.ui.component.rememberMergedPalette
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +27,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import com.xiaoliu.yuno.core.model.HomeMixKind
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +50,7 @@ import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,7 +120,19 @@ fun MixDetailScreen(
                             .height(coverHeight + 48.dp)
                             .clipToBounds()
                     ) {
-                        HeroBackdropImage(mix.artworkUrl, Modifier.fillMaxSize())
+                        if (mix.kind == HomeMixKind.WEEKLY) {
+                            // 3.2.7-r：展开态的底跟卡片一样是**多封面取色 + 流动**，
+                            //   不再退回"单张封面 + 高斯模糊"——那正是放大后观感断层的原因。
+                            val palette = rememberMergedPalette(
+                                remember(mix) {
+                                    (listOf(mix.artworkUrl) + mix.tracks.mapNotNull { it.artworkUrl })
+                                        .distinct().take(4)
+                                }
+                            )
+                            WeeklyGradientBackdrop(palette, Modifier.fillMaxSize())
+                        } else {
+                            HeroBackdropImage(mix.artworkUrl, Modifier.fillMaxSize())
+                        }
                         Box(
                             Modifier
                                 .fillMaxSize()
@@ -272,6 +293,46 @@ fun MixDetailScreen(
  * 时首尾对得上；其余几颗是展开态才有的，"放气球"——退出时随 reveal 往下掉、往外飘、
  * 一起淡出，回到三颗的样子。
  */
+/** 展开态底图：和主页卡片同一套「多封面取色 + 漂移」，只是铺满整块 hero。 */
+@Composable
+private fun WeeklyGradientBackdrop(
+    palette: com.xiaoliu.yuno.core.ui.component.ArtworkPalette,
+    modifier: Modifier = Modifier
+) {
+    val colors = remember(palette) {
+        palette.swatches.map { it.color }
+            .ifEmpty { listOf(palette.dominant, palette.light) }
+    }
+    val transition = rememberInfiniteTransition(label = "weeklyHero")
+    val t by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(7000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "weeklyHeroT"
+    )
+    androidx.compose.foundation.Canvas(modifier) {
+        drawRect(Color.Black)
+        val twoPi = (2.0 * Math.PI).toFloat()
+        colors.forEachIndexed { i, c ->
+            val phase = i * 2.0944f
+            val cx = size.width * (0.32f + 0.30f * kotlin.math.sin(twoPi * t + phase).toFloat())
+            val cy = size.height * (0.50f + 0.42f * kotlin.math.cos(twoPi * (t * 0.73f) + phase * 1.3f).toFloat())
+            val r = maxOf(size.width, size.height) * (0.62f + 0.10f * i)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to c.copy(alpha = 0.92f),
+                    0.45f to c.copy(alpha = 0.55f),
+                    1f to Color.Transparent,
+                    center = Offset(cx, cy),
+                    radius = r
+                ),
+                radius = r,
+                center = Offset(cx, cy)
+            )
+        }
+    }
+}
+
 @Composable
 private fun WeeklyCollage(mix: HomeMix, reveal: () -> Float) {
     val urls = remember(mix) {
