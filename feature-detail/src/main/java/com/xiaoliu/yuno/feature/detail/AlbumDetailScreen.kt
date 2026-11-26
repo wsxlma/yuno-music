@@ -70,6 +70,8 @@ import com.xiaoliu.yuno.core.ui.component.ArtworkImage
 import com.xiaoliu.yuno.core.ui.component.YunoLoadingCircle
 import com.xiaoliu.yuno.core.ui.component.rememberArtworkPalette
 import com.xiaoliu.yuno.core.ui.theme.YunoTextSecondary
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.hazeSource
 
 // ============================================================================
 // 专辑详情 —— Cirro 式集合页：
@@ -77,6 +79,7 @@ import com.xiaoliu.yuno.core.ui.theme.YunoTextSecondary
 //   居中标题/艺人/年份 → 随机、白色播放胶囊、收藏 → 主题色歌曲行
 // ============================================================================
 
+@OptIn(ExperimentalHazeApi::class)
 @Composable
 fun AlbumDetailScreen(
     vm: AlbumDetailViewModel,
@@ -96,6 +99,9 @@ fun AlbumDetailScreen(
     Box(
         modifier
             .fillMaxSize()
+            // 3.4.2-r：根层迷你控制栏的液态玻璃要采样这一页。之前专辑页只接了 hazeState
+            //   却从未标记 hazeSource，玻璃采到空白 → 真机上就是一块纯透明胶囊。
+            .hazeSource(hazeState)
             .background(theme.background)
     ) {
         // 3.3.6-r：模糊底图改成整页常驻，不再塞在 hero 里。
