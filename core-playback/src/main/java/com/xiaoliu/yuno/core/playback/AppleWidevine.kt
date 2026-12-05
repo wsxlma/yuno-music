@@ -115,6 +115,21 @@ object AppleWidevine {
         return Base64.decode(licenseB64, Base64.DEFAULT)
     }
 
+    /**
+     * CDM 设备证书配置（provisioning）—— 播放链路与离线解密共用。
+     *
+     * 与 Media3 1.11.1 的 HttpMediaDrmCallback 一致：body 是
+     * `{"signedRequest":" + <原始请求字节> + "}` 的 JSON 包装。
+     */
+    suspend fun provision(requestData: ByteArray, defaultUrl: String): ByteArray {
+        val url = defaultUrl.takeIf { it.isNotBlank() } ?: FALLBACK_PROVISION_URL
+        val body = "{\"signedRequest\":\"".toByteArray() + requestData + "\"}".toByteArray()
+        YunoLog.d("DRM", "provision body ${body.size}B (json signedRequest) -> $url")
+        val resp = Http.postBytes(url, body, mapOf("Content-Type" to "application/json"))
+        YunoLog.d("DRM", "provision response ${resp.size}B")
+        return resp
+    }
+
     private class AppleDrmCallback(
         private val auth: AuthStore,
         private val tokens: DevTokenProvider
@@ -124,19 +139,7 @@ object AppleWidevine {
             uuid: UUID,
             request: ExoMediaDrm.ProvisionRequest
         ): MediaDrmCallback.Response {
-            // 完全照抄 Media3 1.11.1 HttpMediaDrmCallback（本机 javap 字节码逆向）：
-            //   body = {"signedRequest":" + <原始请求字节> + "}   （JSON 包装，非查询参数）
-            //   POST request.defaultUrl，Content-Type: application/json
-            //   响应体原样返回给 CDM（1.11 官方不做任何 JSON/base64 剥离——
-            //   exoplayer classes.jar 里全库无 "signedResponse" 字符串）
-            val url = request.defaultUrl.takeIf { it.isNotBlank() } ?: FALLBACK_PROVISION_URL
-            val body =
-                "{\"signedRequest\":\"".toByteArray() + request.data + "\"}".toByteArray()
-            YunoLog.d("DRM", "provision body ${body.size}B (json signedRequest) -> $url")
-            val resp = runBlocking {
-                Http.postBytes(url, body, mapOf("Content-Type" to "application/json"))
-            }
-            YunoLog.d("DRM", "provision response ${resp.size}B")
+            val resp = runBlocking { provision(request.data, request.defaultUrl) }
             return MediaDrmCallback.Response(resp)
         }
 

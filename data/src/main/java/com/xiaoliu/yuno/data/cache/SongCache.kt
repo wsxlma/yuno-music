@@ -239,8 +239,9 @@ object SongCache {
 
     /**
      * 把刚下载好的加密分片解密成明文 WAV；成功就删掉加密文件与清单。
-     * 3.8.2-r：直接本地解码（不等实时），失败才退回伪装播放兜底。
-     * 失败什么都不删——保留加密缓存兜底，播放链路照旧。
+     * 3.8.3-r：首选 [OfflineDecryptor] 离线解文件（自解析 fMP4 + MediaDrm + MediaCodec，
+     * 全程不碰播放器）；它对不上时才退回播放器链路兜底。
+     * 都失败就什么都不删——保留加密缓存，播放链路照旧。
      */
     private suspend fun decryptIfPossible(dir: File, manifestText: String, adamId: String) {
         val manifest = File(dir, MANIFEST)
@@ -251,7 +252,13 @@ object SongCache {
             .sumOf { it.groupValues[1].toDoubleOrNull() ?: 0.0 }
             .takeIf { it > 0 }
         val wav = File(dir, AUDIO_WAV)
-        val ok = com.xiaoliu.yuno.core.playback.OfflineCapture.decodeToWav(
+        val ok = com.xiaoliu.yuno.core.playback.OfflineDecryptor.decryptToWav(
+            dir,
+            manifestText,
+            adamId,
+            wav,
+            expectedSeconds
+        ) || com.xiaoliu.yuno.core.playback.OfflineCapture.decodeToWav(
             appContext,
             android.net.Uri.fromFile(manifest).toString(),
             adamId,
