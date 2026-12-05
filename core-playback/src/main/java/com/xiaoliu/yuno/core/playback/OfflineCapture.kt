@@ -65,6 +65,74 @@ object OfflineCapture {
         return slow >= 0 && isComplete(slow, expectedSeconds)
     }
 
+    /**
+     * 3.8.2-r 首选路径：下载完直接本地解码，不伪装实时播放。
+     *
+     * 走 [GreedyAudioSink]——不接音频输出，PCM 来了立刻落盘，解码器多快就多快。
+     * 解密/CENC 解析/清单重写仍复用播放链路；失败或落盘不完整时退回伪装播放兜底。
+     */
+    suspend fun decodeToWav(
+        context: Context,
+        manifestUri: String,
+        adamId: String,
+        out: File,
+        expectedSeconds: Double? = null
+    ): Boolean {
+        val decoded = runDecode(context, manifestUri, adamId, out)
+        if (decoded >= 0 && isComplete(decoded, expectedSeconds)) {
+            YunoLog.d(TAG, "decode ok ${"%.1f".format(decoded)}s")
+            return true
+        }
+        YunoLog.e(TAG, "decode unusable (${"%.1f".format(decoded)}s), fallback to fake playback")
+        return captureToWav(context, manifestUri, adamId, out, expectedSeconds)
+    }
+
+    /** 跑一遍本地解码；返回落盘秒数，失败返回 -1 */
+    private suspend fun runDecode(
+        context: Context,
+        manifestUri: String,
+        adamId: String,
+        out: File
+    ): Double = withContext(Dispatchers.Main) {
+        WidevineContext.update(adamId, "")
+        val sink = WavSink(out)
+        val player = ExoPlayer.Builder(context)
+            .setRenderersFactory(FastDecodeRenderersFactory(context, sink))
+            .setMediaSourceFactory(PlaybackMediaSources.mediaSourceFactory(context))
+            .build()
+        player.setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ false)
+        player.playbackParameters = PlaybackParameters(1f)
+        val ok = try {
+            suspendCancellableCoroutine { cont ->
+                val listener = object : Player.Listener {
+                    override fun onPlaybackStateChanged(state: Int) {
+                        if (state == Player.STATE_ENDED && cont.isActive) cont.resume(true)
+                    }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        YunoLog.e(TAG, "decode playback error: ${error.errorCodeName} ${error.message}")
+                        if (cont.isActive) cont.resume(false)
+                    }
+                }
+                player.addListener(listener)
+                cont.invokeOnCancellation { player.removeListener(listener) }
+                player.setMediaItem(MediaItem.fromUri(manifestUri))
+                player.prepare()
+                player.playWhenReady = true
+            }
+        } catch (e: Exception) {
+            YunoLog.e(TAG, "decode failed: ${e.message}")
+            false
+        } finally {
+            runCatching { player.release() }
+        }
+        if (!ok) {
+            sink.abort()
+            return@withContext -1.0
+        }
+        sink.finish()
+    }
+
     /** 完整度判定：允许 3% 误差（尾部静音 / 编码器 padding） */
     private fun isComplete(captured: Double, expected: Double?): Boolean {
         if (expected == null || expected <= 0) return captured > 0
@@ -237,6 +305,19 @@ internal class WavSink(private val out: File) : TeeAudioProcessor.AudioBufferSin
         runCatching { rawFile.delete() }
         runCatching { out.delete() }
     }
+}
+
+/** RenderersFactory：音频输出整个换成「不等实时」的落盘 sink。 */
+internal class FastDecodeRenderersFactory(
+    context: Context,
+    private val sink: WavSink
+) : DefaultRenderersFactory(context) {
+
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean
+    ): AudioSink = GreedyAudioSink(sink)
 }
 
 /** RenderersFactory：只在音频管线挂一个 Tee 旁路，其余保持原样。 */
