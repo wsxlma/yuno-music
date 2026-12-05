@@ -199,7 +199,7 @@ object SongCache {
             File(tmp, MANIFEST).writeText(manifestText, Charsets.UTF_8)
 
             // 解密转存：成功就只留明文 WAV（播放不再需要证书），失败则保留加密缓存兜底
-            decryptIfPossible(tmp, track.id)
+            decryptIfPossible(tmp, manifestText, track.id)
 
             val finalDir = File(root, track.id)
             finalDir.deleteRecursively()
@@ -242,15 +242,21 @@ object SongCache {
      * 做法：伪装成一次正常播放（复用播放链路 + Widevine 授权），把 PCM 旁路落盘。
      * 失败什么都不删——保留加密缓存兜底，播放链路照旧。
      */
-    private suspend fun decryptIfPossible(dir: File, adamId: String) {
+    private suspend fun decryptIfPossible(dir: File, manifestText: String, adamId: String) {
         val manifest = File(dir, MANIFEST)
         if (!manifest.exists()) return
+        // 清单总时长：播完用它核对落盘是否完整（12 倍速可能丢尾巴）
+        val expectedSeconds = Regex("#EXTINF:([0-9.]+)")
+            .findAll(manifestText)
+            .sumOf { it.groupValues[1].toDoubleOrNull() ?: 0.0 }
+            .takeIf { it > 0 }
         val wav = File(dir, AUDIO_WAV)
         val ok = com.xiaoliu.yuno.core.playback.OfflineCapture.captureToWav(
             appContext,
             android.net.Uri.fromFile(manifest).toString(),
             adamId,
-            wav
+            wav,
+            expectedSeconds
         )
         if (!ok) return
         // 明文已落盘：加密文件与清单都不再需要
