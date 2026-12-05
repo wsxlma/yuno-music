@@ -143,15 +143,10 @@ fun PlaylistDetailScreen(
 
 @Composable
 private fun CacheProgressRow(p: SongCache.Progress) {
-    val phaseLabel = when (p.phase) {
-        1 -> "第一遍"
-        2 -> "限流重跑"
-        else -> "逐首补下"
-    }
-    val text = if (p.done < p.total) {
-        "正在缓存 $phaseLabel ${p.done}/${p.total}：${p.title}"
-    } else {
-        "缓存完成（失败 ${p.failed}）"
+    val text = when {
+        p.phase == 4 -> "正在解密转存 ${p.done}/${p.total}：${p.title}"
+        p.done < p.total -> "正在缓存 ${p.done}/${p.total}：${p.title}"
+        else -> "缓存完成（失败 ${p.failed}）"
     }
     Text(
         text = text,

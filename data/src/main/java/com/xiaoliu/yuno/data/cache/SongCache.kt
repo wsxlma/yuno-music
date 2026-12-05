@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,7 +51,7 @@ object SongCache {
         val title: String,
         val failed: Int = 0,
         val lastError: String? = null,
-        /** 1 = 第一遍全量；2 = 限流堆叠重跑；3 = 逐首补下 */
+        /** 1 = 下载；4 = 下载完之后的解密转存 */
         val phase: Int = 1
     )
 
@@ -58,15 +59,8 @@ object SongCache {
     private const val INDEX = "index.json"
     /** 解密转存后的明文音频（3.8.0-r） */
     private const val AUDIO_WAV = "audio.wav"
-
-    // —— 限流友好的节奏（小刘钦定：宁可多等，也不频繁重试，避免账号被封）——
-    /** 第一遍：歌与歌之间隔 8 秒 */
-    private const val SPACING_MS = 8_000L
-    /** 第二遍（把被限流的堆在一起重跑）开始前等 2 分钟，歌间隔 15 秒 */
-    private const val BATCH_WAIT_MS = 120_000L
-    private const val BATCH_SPACING_MS = 15_000L
-    /** 第三遍（逐首补下）每首之前等 1 分钟 */
-    private const val SINGLE_WAIT_MS = 60_000L
+    /** 单首解密转存的硬上限；超时就放弃，保留加密缓存 */
+    private const val DECRYPT_TIMEOUT_MS = 180_000L
 
     @Volatile
     private var lastFailure: String? = null
@@ -83,7 +77,6 @@ object SongCache {
 
     private lateinit var root: File
     private lateinit var playbackApi: ApplePlaybackApi
-    private lateinit var appContext: android.content.Context
 
     @Volatile
     private var initialized = false
@@ -96,7 +89,6 @@ object SongCache {
 
     fun init(context: Context, api: ApplePlaybackApi) {
         if (initialized) return
-        appContext = context.applicationContext
         root = File(context.filesDir, "song_cache").apply { mkdirs() }
         playbackApi = api
         _entries.value = runCatching { loadIndex() }.getOrDefault(emptyList())
@@ -123,59 +115,33 @@ object SongCache {
     }
 
     /**
-     * 整张歌单缓存 —— 三段式，绝不硬刚 Apple 的限流：
-     *   第一遍：完整过一遍，歌与歌之间留间隔；
-     *   第二遍：把第一遍没下来的堆在一起，隔一段时间再整批跑；
-     *   第三遍：还剩的逐首补下，每首之前等更久。
-     * 单次请求**不重试**（频繁重试最容易触发封号）。
+     * 整张歌单缓存 —— 3.8.4-r 回到 3.7.5-r 的直连路线：
+     * 一首一首顺序下，中间**不加任何等待**、不搞分批重跑、不在下载里做解密。
+     * 下载全部结束之后才单独跑一遍解密转存，它失败或超时都不影响下载结果。
      */
     suspend fun downloadAll(tracks: List<Track>) {
         if (!initialized || tracks.isEmpty()) return
-        val pending = tracks.toMutableList()
-        var done = 0
+        _progress.value = Progress(0, tracks.size, "")
         var failed = 0
-
-        suspend fun runPass(list: List<Track>, phase: Int, spacing: Long) {
-            list.forEachIndexed { index, track ->
-                val ok = runCatching { download(track) }.getOrDefault(false)
-                done++
-                if (!ok) failed++
-                _progress.value = Progress(
-                    done = done,
-                    total = tracks.size,
-                    title = track.title,
-                    failed = failed,
-                    lastError = if (ok) null else lastFailure,
-                    phase = phase
-                )
-                if (index < list.lastIndex) delay(spacing)
-            }
+        tracks.forEachIndexed { index, track ->
+            val ok = runCatching { download(track) }.getOrDefault(false)
+            if (!ok) failed++
+            _progress.value = Progress(
+                done = index + 1,
+                total = tracks.size,
+                title = track.title,
+                failed = failed,
+                lastError = if (ok) null else lastFailure
+            )
         }
-
-        _progress.value = Progress(0, tracks.size, "", phase = 1)
-        runPass(pending.toList(), phase = 1, spacing = SPACING_MS)
-
-        // 第二遍：只跑没下来的
-        val round2 = pending.filterNot { isCached(it.id) }
-        if (round2.isNotEmpty()) {
-            delay(BATCH_WAIT_MS)
-            runPass(round2, phase = 2, spacing = BATCH_SPACING_MS)
-        }
-
-        // 第三遍：还剩的逐首慢慢补
-        val round3 = pending.filterNot { isCached(it.id) }
-        if (round3.isNotEmpty()) {
-            round3.forEach { track ->
-                delay(SINGLE_WAIT_MS)
-                runPass(listOf(track), phase = 3, spacing = 0L)
-            }
-        }
-
         delay(1500)
         _progress.value = null
+
+        // 下载已经全部结束；解密是额外的一遍，失败也只是保留加密缓存
+        runCatching { decryptAll(tracks) }
     }
 
-    /** 单首缓存：每个请求只打一次，失败就交给下一遍，不在原地重试。 */
+    /** 单首缓存：就是下载，不做别的（3.7.5-r 路线）。 */
     suspend fun download(track: Track): Boolean = mutex.withLock {
         if (!initialized) return@withLock false
         if (isCached(track.id)) return@withLock true
@@ -197,9 +163,6 @@ object SongCache {
         try {
             val manifestText = cacheManifest(leaseUrl, tmp, depth = 0)
             File(tmp, MANIFEST).writeText(manifestText, Charsets.UTF_8)
-
-            // 解密转存：成功就只留明文 WAV（播放不再需要证书），失败则保留加密缓存兜底
-            decryptIfPossible(tmp, manifestText, track.id)
 
             val finalDir = File(root, track.id)
             finalDir.deleteRecursively()
@@ -238,36 +201,58 @@ object SongCache {
     // ---------------- 解密转存 ----------------
 
     /**
-     * 把刚下载好的加密分片解密成明文 WAV；成功就删掉加密文件与清单。
-     * 3.8.3-r：首选 [OfflineDecryptor] 离线解文件（自解析 fMP4 + MediaDrm + MediaCodec，
-     * 全程不碰播放器）；它对不上时才退回播放器链路兜底。
-     * 都失败就什么都不删——保留加密缓存，播放链路照旧。
+     * 解密转存单独一遍（3.8.4-r）：只处理**已经缓存好**的目录，逐首限时。
+     * 不占下载用的锁、也不在下载流程里——所以它卡住也拖不慢下载。
+     * 失败或超时就保留加密分片与清单，播放链路照旧。
      */
-    private suspend fun decryptIfPossible(dir: File, manifestText: String, adamId: String) {
+    private suspend fun decryptAll(tracks: List<Track>) {
+        val targets = tracks.filter { localManifest(it.id) != null && localAudio(it.id) == null }
+        if (targets.isEmpty()) return
+        targets.forEachIndexed { index, track ->
+            _progress.value = Progress(
+                done = index + 1,
+                total = targets.size,
+                title = track.title,
+                phase = 4
+            )
+            runCatching { decryptOne(track) }
+        }
+        delay(1500)
+        _progress.value = null
+    }
+
+    private suspend fun decryptOne(track: Track) {
+        val dir = File(root, track.id)
         val manifest = File(dir, MANIFEST)
         if (!manifest.exists()) return
+        val manifestText = runCatching { manifest.readText(Charsets.UTF_8) }.getOrNull() ?: return
         // 清单总时长：解完用它核对落盘是否完整
         val expectedSeconds = Regex("#EXTINF:([0-9.]+)")
             .findAll(manifestText)
             .sumOf { it.groupValues[1].toDoubleOrNull() ?: 0.0 }
             .takeIf { it > 0 }
         val wav = File(dir, AUDIO_WAV)
-        val ok = com.xiaoliu.yuno.core.playback.OfflineDecryptor.decryptToWav(
-            dir,
-            manifestText,
-            adamId,
-            wav,
-            expectedSeconds
-        ) || com.xiaoliu.yuno.core.playback.OfflineCapture.decodeToWav(
-            appContext,
-            android.net.Uri.fromFile(manifest).toString(),
-            adamId,
-            wav,
-            expectedSeconds
-        )
-        if (!ok) return
+        val ok = withTimeoutOrNull(DECRYPT_TIMEOUT_MS) {
+            com.xiaoliu.yuno.core.playback.OfflineDecryptor.decryptToWav(
+                dir,
+                manifestText,
+                track.id,
+                wav,
+                expectedSeconds
+            )
+        } ?: false
+        if (!ok) {
+            // 半截的明文不能当缓存用
+            runCatching { wav.delete() }
+            return
+        }
         // 明文已落盘：加密文件与清单都不再需要
         dir.listFiles()?.forEach { if (it.name != AUDIO_WAV) it.delete() }
+        // 目录内容变了，索引里的字节数跟着更新
+        val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        _entries.value = _entries.value.map { if (it.id == track.id) it.copy(bytes = bytes) else it }
+        saveIndex()
+        YunoLog.d("Cache", "decrypted ${track.title} (${track.id}) ${bytes / 1024 / 1024}MB")
     }
 
     // ---------------- 清单与媒体下载 ----------------
