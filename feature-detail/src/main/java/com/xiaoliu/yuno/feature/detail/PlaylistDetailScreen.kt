@@ -143,9 +143,18 @@ fun PlaylistDetailScreen(
 
 @Composable
 private fun CacheProgressRow(p: SongCache.Progress) {
+    val phaseLabel = when (p.phase) {
+        1 -> "第一遍"
+        2 -> "限流重跑"
+        else -> "逐首补下"
+    }
+    val text = if (p.done < p.total) {
+        "正在缓存 $phaseLabel ${p.done}/${p.total}：${p.title}"
+    } else {
+        "缓存完成（失败 ${p.failed}）"
+    }
     Text(
-        text = if (p.done < p.total) "正在缓存 ${p.done}/${p.total}：${p.title}"
-        else "缓存完成（失败 ${p.failed}）",
+        text = text,
         color = Color.White.copy(alpha = 0.72f),
         fontSize = 13.sp,
         textAlign = TextAlign.Center,
@@ -153,6 +162,17 @@ private fun CacheProgressRow(p: SongCache.Progress) {
             .fillMaxWidth()
             .padding(horizontal = 28.dp, vertical = 4.dp)
     )
+    p.lastError?.takeIf { it.isNotBlank() }?.let { err ->
+        Text(
+            text = "最近失败原因：$err",
+            color = Color.White.copy(alpha = 0.55f),
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp)
+        )
+    }
 }
 
 private fun buildPlaylistMeta(state: PlaylistDetailUiState): String {
