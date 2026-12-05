@@ -6,6 +6,8 @@ import com.xiaoliu.yuno.core.network.CachePref
 import com.xiaoliu.yuno.core.network.Http
 import com.xiaoliu.yuno.core.network.YunoLog
 import com.xiaoliu.yuno.core.network.api.ApplePlaybackApi
+import com.xiaoliu.yuno.core.network.api.isWidevinePlayable
+import com.xiaoliu.yuno.core.network.api.keyLineOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -162,6 +164,11 @@ object SongCache {
     private suspend fun cacheManifest(url: String, dir: File, depth: Int): String {
         if (depth > 1) throw IOException("manifest nesting too deep")
         val text = Http.get(url, headers)
+        // FairPlay（skd:// + SAMPLE-AES）清单缓存下来也播不了，直接判失败，
+        // 免得把一份解不了的加密文件写进磁盘（3.7.4-r 真机 65/65 失败根因）。
+        if (!isWidevinePlayable(text)) {
+            throw IOException("manifest is not Widevine-playable: ${keyLineOf(text)?.take(120)}")
+        }
         if (text.contains("#EXT-X-STREAM-INF")) {
             val variant = text.lineSequence()
                 .map { it.trim() }
@@ -234,6 +241,10 @@ object SongCache {
 
     private suspend fun downloadFile(url: String, target: File) = withContext(Dispatchers.IO) {
         if (target.exists() && target.length() > 0) return@withContext
+        // 只允许 http(s)：skd:// 之类的 key URI 交给 OkHttp 会直接抛异常
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            throw IOException("unsupported scheme: ${url.take(60)}")
+        }
         val request = Request.Builder().url(url).get().apply {
             headers.forEach { (k, v) -> header(k, v) }
         }.build()

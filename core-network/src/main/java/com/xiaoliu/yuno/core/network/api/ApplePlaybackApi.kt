@@ -102,12 +102,14 @@ class ApplePlaybackApi(
                 .append(
                     when {
                         head == null -> "ERR"
-                        isHls -> "HLS(${head.length}B) sample[${head.take(400).replace("\n", "\\n")}]"
-                        else -> "NOT_HLS[${head.take(80).replace('\n', ' ')}]"
+                        !isHls -> "NOT_HLS[${head.take(80).replace('\n', ' ')}]"
+                        !isWidevinePlayable(head) ->
+                            "FAIRPLAY_SKIP[${keyLineOf(head)?.take(140) ?: ""}]"
+                        else -> "HLS(${head.length}B) sample[${head.take(400).replace("\n", "\\n")}]"
                     }
                 )
                 .append(" | ")
-            if (isHls) {
+            if (isHls && isWidevinePlayable(head!!)) {
                 picked = url
                 break
             }
@@ -144,7 +146,17 @@ class ApplePlaybackApi(
         // 会让 Atmos 候选永远选不到。
         if (allowAtmos && isAtmos && DolbyCapability.deviceDecodesAtmos()) return -1
 
-        // 音质档位真正参与排序：无损/高解析资产优先于 AAC。
+        // ★ 这两条是**真机验证过能播**的资产，必须钉在最前（3.7.5-r 回归修复）：
+        //    28:ctrp256 → 清单是 ISO-23001-7 + data: key，能重写成 Widevine（全曲）
+        //    30:cbcp256 → 次选
+        // 3.7.4-r 把它们和「关键词 256」打成同分，Apple 当天返回顺序是 30 在前，
+        // 于是选中 FairPlay（skd://）资产 → 真机完全无声（12-06 06:04 日志）。
+        when (flavor) {
+            "28:ctrp256" -> return 0
+            "30:cbcp256" -> return 1
+        }
+
+        // 音质档位参与排序：无损/高解析资产优先于其余 AAC。
         // 注：Apple webPlayback 目前对普通订阅只返回 AAC 系资产（实测 flavors
         // 全是 ctrp/cbcp/ibhp 的 256/64），没有 alac 时自然落回 AAC 256。
         val wantHiRes = quality == Quality.HI_RES_LOSSLESS
@@ -154,11 +166,11 @@ class ApplePlaybackApi(
         val isAac64 = f.endsWith("64")
 
         return when {
-            isHiRes && wantHiRes -> 0
-            isLossless -> 1
-            isHiRes -> 2
-            isAac256 -> 3
-            isAac64 -> 5
+            isHiRes && wantHiRes -> 2
+            isLossless -> 3
+            isHiRes -> 4
+            isAac256 -> 5
+            isAac64 -> 7
             else -> 50
         }
     }
@@ -173,4 +185,25 @@ class ApplePlaybackApi(
             "Referer" to "https://music.apple.com/"
         )
     }
+}
+
+/** 清单里的 `#EXT-X-KEY` 行（没有则返回 null）。 */
+fun keyLineOf(manifest: String): String? =
+    manifest.lineSequence().firstOrNull { it.trimStart().startsWith("#EXT-X-KEY") }
+
+/**
+ * 清单是否走 Widevine 路线（3.7.5-r 回归修复）。
+ *
+ * 只有 `METHOD=ISO-23001-7` + `data:` key ID 的清单能被 StreamRewriterDataSource
+ * 重写成 SAMPLE-AES-CENC 并交给 Widevine 解密。
+ * `skd://` + `METHOD=SAMPLE-AES` 是 FairPlay：Media3 解不了，播放端表现为**完全无声**，
+ * 下载端会拿 skd:// 当普通地址去请求而全部失败。
+ *
+ * 没有 `#EXT-X-KEY` 行 = 未加密流（preview 等），视为可播。
+ */
+fun isWidevinePlayable(manifest: String): Boolean {
+    val key = keyLineOf(manifest) ?: return true
+    if (!key.contains("METHOD=ISO-23001-7")) return false
+    if (key.contains("skd://")) return false
+    return key.contains("URI=\"data:")
 }
