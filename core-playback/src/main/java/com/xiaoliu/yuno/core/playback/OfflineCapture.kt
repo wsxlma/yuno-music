@@ -5,6 +5,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -31,7 +32,8 @@ import kotlin.coroutines.resume
  *
  * 产物是**明文** WAV：之后播放不需要再请求证书，可真离线。
  *
- * 代价：按 1x 实时播完（伪装成正常播放，也天然不会打爆 Apple 的限流）。
+ * 速度（3.8.1-r）：默认 12 倍速伪装播放。倍数速只影响「多久播完」，旁路拿到的仍是
+ * 完整解码 PCM；播完会按清单时长核对，缺尾巴就自动退回 1 倍速重录一遍。
  * 全程静音（volume = 0）。
  */
 @UnstableApi
@@ -39,16 +41,49 @@ object OfflineCapture {
 
     private const val TAG = "Capture"
 
+    /** 默认伪装播放倍速（小刘钦定 12 倍） */
+    const val DEFAULT_SPEED = 12f
+
     /**
      * @param manifestUri 本地加密清单（file://…/manifest.m3u8）
      * @param adamId 曲目 id（license 请求要带；清单是本地文件时重写层取不到）
+     * @param expectedSeconds 清单总时长；给了就核对落盘完整性
      */
     suspend fun captureToWav(
         context: Context,
         manifestUri: String,
         adamId: String,
-        out: File
-    ): Boolean = withContext(Dispatchers.Main) {
+        out: File,
+        expectedSeconds: Double? = null,
+        speed: Float = DEFAULT_SPEED
+    ): Boolean {
+        val fast = runCapture(context, manifestUri, adamId, out, speed)
+        if (fast >= 0 && isComplete(fast, expectedSeconds)) return true
+        if (speed == 1f) return false
+        YunoLog.e(TAG, "capture incomplete at ${speed}x ($fast s), retry at 1x")
+        val slow = runCapture(context, manifestUri, adamId, out, 1f)
+        return slow >= 0 && isComplete(slow, expectedSeconds)
+    }
+
+    /** 完整度判定：允许 3% 误差（尾部静音 / 编码器 padding） */
+    private fun isComplete(captured: Double, expected: Double?): Boolean {
+        if (expected == null || expected <= 0) return captured > 0
+        val ratio = captured / expected
+        if (ratio < 0.97) {
+            YunoLog.e(TAG, "captured ${"%.1f".format(captured)}s < expected ${"%.1f".format(expected)}s")
+            return false
+        }
+        return true
+    }
+
+    /** 跑一遍伪装播放；返回落盘秒数，失败返回 -1 */
+    private suspend fun runCapture(
+        context: Context,
+        manifestUri: String,
+        adamId: String,
+        out: File,
+        speed: Float
+    ): Double = withContext(Dispatchers.Main) {
         // 本地清单文件名里没有 mzaf_A<id>，先把 adamId 塞进上下文，重写层会补 initData
         WidevineContext.update(adamId, "")
         val sink = WavSink(out)
@@ -58,6 +93,7 @@ object OfflineCapture {
             .build()
         player.volume = 0f
         player.setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ false)
+        player.playbackParameters = PlaybackParameters(speed)
         val ok = try {
             suspendCancellableCoroutine { cont ->
                 val listener = object : Player.Listener {
@@ -84,7 +120,7 @@ object OfflineCapture {
         }
         if (!ok) {
             sink.abort()
-            return@withContext false
+            return@withContext -1.0
         }
         sink.finish()
     }
@@ -138,17 +174,18 @@ internal class WavSink(private val out: File) : TeeAudioProcessor.AudioBufferSin
         }
     }
 
-    /** 收尾：raw PCM + 44 字节头 = WAV */
-    fun finish(): Boolean {
+    /** 收尾：raw PCM + 44 字节头 = WAV。返回落盘时长（秒），失败返回 -1。 */
+    fun finish(): Double {
         runCatching { stream?.flush(); stream?.close() }
         stream = null
         if (!rawFile.exists() || rawFile.length() <= 0) {
             YunoLog.e("Capture", "no pcm captured")
             abort()
-            return false
+            return -1.0
         }
         val bits = 16
         val dataSize = rawFile.length()
+        val seconds = dataSize.toDouble() / (sampleRate.toLong() * channels * bits / 8)
         val header = java.io.ByteArrayOutputStream(44)
         fun ascii(s: String) = header.write(s.toByteArray(Charsets.US_ASCII))
         fun intLE(v: Int) {
@@ -183,13 +220,14 @@ internal class WavSink(private val out: File) : TeeAudioProcessor.AudioBufferSin
             rawFile.delete()
             YunoLog.d(
                 "Capture",
-                "wav ${out.name} ${out.length() / 1024 / 1024}MB ${sampleRate}Hz ${channels}ch"
+                "wav ${out.name} ${out.length() / 1024 / 1024}MB " +
+                    "${sampleRate}Hz ${channels}ch ${"%.1f".format(seconds)}s"
             )
-            true
+            seconds
         }.getOrElse {
             YunoLog.e("Capture", "compose wav failed: ${it.message}")
             abort()
-            false
+            -1.0
         }
     }
 
