@@ -465,13 +465,31 @@ private fun timelineFaultReason(lines: List<LyricLine>, durationMs: Long): Strin
 // 竖屏/横屏/浮动歌词三套渲染全部自动一致。
 // ============================================================================
 
+/** ICU 繁→简（Android 原生，无额外依赖）；设备为繁体/非中文时不启用。 */
+private val traditionalToSimplified: android.icu.text.Transliterator? by lazy {
+    runCatching { android.icu.text.Transliterator.getInstance("Traditional-Simplified") }.getOrNull()
+}
+
+private val preferSimplifiedChinese: Boolean by lazy {
+    val locale = java.util.Locale.getDefault()
+    locale.language == "zh" && locale.country !in setOf("TW", "HK", "MO")
+}
+
+private fun String.toSimplifiedIfNeeded(): String {
+    if (!preferSimplifiedChinese) return this
+    val t = traditionalToSimplified ?: return this
+    return runCatching { t.transliterate(this) }.getOrDefault(this)
+}
+
 private const val PHRASE_GAP_MS = 300L
 
 private const val PHRASE_PUNCT = "，。！？、；：…,.!?;:"
 
 private fun List<LyricLine>.withPhraseSpacing(): List<LyricLine> = map { line ->
-    val words = line.words
-    if (words.size < 2) return@map line
+    // 简体中文设备统一转简体：Apple 偶发繁体，官方 App 同账号显示简体。
+    // ICU 原生转换，转简体文本是无操作，幂等。
+    val words = line.words.map { w -> w.copy(text = w.text.toSimplifiedIfNeeded()) }
+    if (words.size < 2) return@map line.copy(words = words)
 
     val out = ArrayList<Word>(words.size)
     words.forEachIndexed { i, w ->

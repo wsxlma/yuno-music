@@ -14,7 +14,17 @@ import android.media.MediaFormat
  */
 object DolbyCapability {
 
-    private val ATMOS_MIMES = listOf("audio/eac3-joc", "audio/eac3", "audio/ac4")
+    /** Apple flavor/MIME 名称是否明确指向 Atmos codec。 */
+    fun isAtmosFlavor(flavor: String?): Boolean {
+        val value = flavor?.lowercase().orEmpty()
+        val ac4 = Regex("(^|[^a-z0-9])(ac4|ac-4)([^a-z0-9]|$)").containsMatchIn(value)
+        val eac3Atmos = Regex("(^|[^a-z0-9])(eac3|e-ac3|ec3)(-joc|-atmos)([^a-z0-9]|$)")
+            .containsMatchIn(value)
+        return value.contains("atmos") || value.contains("dolby") || eac3Atmos || ac4
+    }
+
+    /** 只把明确的 Atmos codec 当作 Atmos；普通 E-AC3 可能只是 5.1/立体声下混。 */
+    private val ATMOS_MIMES = listOf("audio/eac3-joc", "audio/ac4")
 
     @Volatile
     private var cached: Boolean? = null

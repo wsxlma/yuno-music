@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.xiaoliu.yuno.core.model.PlaylistDetail
 import com.xiaoliu.yuno.core.model.Track
 import com.xiaoliu.yuno.core.playback.PlaybackController
+import com.xiaoliu.yuno.data.cache.SongCache
 import com.xiaoliu.yuno.data.repository.DetailCache
 import com.xiaoliu.yuno.data.repository.LibraryRepository
 import com.xiaoliu.yuno.data.repository.LocalCache
@@ -93,4 +94,12 @@ class PlaylistDetailViewModel(
 
     /** 插播到下一首 */
     fun playNext(track: Track) = controller.playNext(track)
+
+    /** 缓存整张歌单（已缓存的自动跳过） */
+    fun downloadAll() {
+        viewModelScope.launch {
+            val tracks = _state.value.detail?.tracks ?: return@launch
+            SongCache.downloadAll(tracks)
+        }
+    }
 }

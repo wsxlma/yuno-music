@@ -33,4 +33,12 @@ object PlayerSheet {
         val t = p.coerceIn(0f, 1f)
         return capsule.left * t to capsule.top * t
     }
+
+    /**
+     * 播放页窗口的圆角在上拉过程中保持不变。
+     *
+     * 不能用窗口 top 作为圆角：上拉后段 top 会趋近 0，外层/内层 clip
+     * 就会在最后几帧突然变成直角，表现为顶部像被裁掉一刀。
+     */
+    fun corner(capsuleCorner: Float, p: Float): Float = capsuleCorner.coerceAtLeast(0f)
 }

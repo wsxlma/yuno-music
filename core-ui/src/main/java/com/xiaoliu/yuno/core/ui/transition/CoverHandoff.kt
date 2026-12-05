@@ -26,7 +26,19 @@ import kotlin.math.roundToInt
  * 交接只在点击后很短时间内有效，过期或 key 不对就退化为普通转场。
  */
 class CoverHandoff {
-    data class Offer(val key: String, val rect: Rect, val url: String, val atMs: Long)
+    data class Offer(
+        /** 具体是哪一张卡（同一张专辑可能出现多次，用格子 key 区分） */
+        val key: String,
+        /** 导航用的匹配 key（专辑/歌单 id） */
+        val matchKey: String,
+        val rect: Rect,
+        val url: String,
+        val atMs: Long,
+        /** 源卡自己的圆角；不传则宿主按 24dp 处理 */
+        val cornerPx: Float = 0f,
+        /** 返回末段让飞行层淡出、源卡淡入，给不同卡面样式一个交接带 */
+        val returnFade: Boolean = false
+    )
 
     private var pending: Offer? = null
 
@@ -42,15 +54,31 @@ class CoverHandoff {
      */
     var reveal by mutableFloatStateOf(0f)
 
-    fun offer(key: String, rect: Rect, url: String) {
+    fun offer(
+        key: String,
+        rect: Rect,
+        url: String,
+        cornerPx: Float = 0f,
+        returnFade: Boolean = false,
+        /** 默认和 key 相同；墙上的格子用独立 key 隐藏，但详情仍按专辑/歌单 id 匹配 */
+        matchKey: String = key
+    ) {
         if (rect.width < 2f || rect.height < 2f || url.isBlank()) return
-        pending = Offer(key, rect, url, System.currentTimeMillis())
+        pending = Offer(
+            key = key,
+            matchKey = matchKey,
+            rect = rect,
+            url = url,
+            atMs = System.currentTimeMillis(),
+            cornerPx = cornerPx,
+            returnFade = returnFade
+        )
     }
 
     fun take(key: String): Offer? {
         val o = pending ?: return null
         pending = null
-        if (o.key != key) return null
+        if (o.matchKey != key) return null
         if (System.currentTimeMillis() - o.atMs > VALID_MS) return null
         return o
     }

@@ -2,7 +2,6 @@ package com.xiaoliu.yuno.nav
 
 import com.xiaoliu.yuno.core.ui.transition.ContainerTransform
 import com.xiaoliu.yuno.core.ui.transition.PlayerSheet
-import com.xiaoliu.yuno.core.ui.transition.windowShape
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.core.LinearEasing
 import com.xiaoliu.yuno.core.ui.transition.ContainerTransformBox
@@ -27,6 +26,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -57,12 +57,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -171,11 +173,18 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
     // 只在打开那一刻写、详情页首次组合时读一次：普通容器，不触发重组
     val pendingOrigin = remember { arrayOf<Rect?>(null) }
     val pendingKey = remember { arrayOf<String?>(null) }
+    val pendingCornerPx = remember { arrayOf(0f) }
+    val pendingReturnFade = remember { arrayOf(false) }
 
     fun openDetail(route: String, key: String) {
         val offer = coverHandoff.take(key)
         pendingOrigin[0] = offer?.rect?.translate(-rootOrigin[0])
         pendingKey[0] = offer?.key
+        // 源卡自己的圆角（墙上格子是 2dp，普通卡片是 24dp）；窗口从起飞就该同形。
+        pendingCornerPx[0] = offer?.cornerPx?.takeIf { it > 0f }
+            ?: with(density) { 24.dp.toPx() }
+        // 只有墙上那种和详情页卡面差异大的源卡才做末段交接。
+        pendingReturnFade[0] = offer?.returnFade == true
         rootNav.navigate(route)
     }
 
@@ -197,17 +206,23 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
         }
     }
 
-    fun closeDetail() {
+    fun closeDetail(fadeOnReturn: Boolean = false) {
         if (detailClosing) return
         detailClosing = true
         rootNav.popBackStack()
         scope.launch {
-            // 3.3.7-r：源卡全程藏着，只在动画最后一帧交接。
-            //   最后一帧飞行层已经缩到卡片同一矩形、同一张图，切换看不出；
-            //   不再做 3% 淡入淡出（那仍然会让"另一张图"亮起来）。
+            // 普通卡片：源卡全程藏着，只在动画最后一帧交接（最后一帧已经同矩形同图）。
+            // 墙上的格子：卡面样式（2dp 直角、Fit+模糊延伸、叠字）和详情页差得多，
+            // 强制最后一帧硬切一定会闪；这类源卡在末段做一次很短的交叉交接。
             detailP.animateTo(0f, tween(DETAIL_CLOSE_MS, easing = LinearEasing)) {
-                if (value <= 0.002f) coverHandoff.reveal = 1f
+                if (fadeOnReturn) {
+                    coverHandoff.reveal = ((DETAIL_RETURN_FADE - value) / DETAIL_RETURN_FADE)
+                        .coerceIn(0f, 1f)
+                } else if (value <= 0.002f) {
+                    coverHandoff.reveal = 1f
+                }
             }
+            coverHandoff.reveal = 1f
             coverHandoff.hiddenKey = null
             coverHandoff.reveal = 0f
             // 不要在这里把 detailClosing 置回 false：退栈的详情页还在组合里活几百毫秒，
@@ -320,14 +335,20 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
             ) {
                 val origin = remember { pendingOrigin[0].also { pendingOrigin[0] = null } }
                 val hideKey = remember { pendingKey[0].also { pendingKey[0] = null } }
+                val cornerPx = remember { pendingCornerPx[0].also { pendingCornerPx[0] = 0f } }
+                val returnFade = remember {
+                    pendingReturnFade[0].also { pendingReturnFade[0] = false }
+                }
                 DetailHost(
                     progress = { detailP.value },
                     closing = { detailClosing },
                     origin = origin,
                     handoff = coverHandoff,
                     hideKey = hideKey,
+                    cardCorner = with(density) { cornerPx.toDp() },
+                    returnFade = returnFade,
                     onOpen = { openDetailProgress() },
-                    onClose = { closeDetail() }
+                    onClose = { closeDetail(returnFade) }
                 ) { close ->
                     val vm: AlbumDetailViewModel = viewModel(factory = graph.viewModelFactory)
                     AlbumDetailScreen(
@@ -345,14 +366,20 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
             ) {
                 val origin = remember { pendingOrigin[0].also { pendingOrigin[0] = null } }
                 val hideKey = remember { pendingKey[0].also { pendingKey[0] = null } }
+                val cornerPx = remember { pendingCornerPx[0].also { pendingCornerPx[0] = 0f } }
+                val returnFade = remember {
+                    pendingReturnFade[0].also { pendingReturnFade[0] = false }
+                }
                 DetailHost(
                     progress = { detailP.value },
                     closing = { detailClosing },
                     origin = origin,
                     handoff = coverHandoff,
                     hideKey = hideKey,
+                    cardCorner = with(density) { cornerPx.toDp() },
+                    returnFade = returnFade,
                     onOpen = { openDetailProgress() },
-                    onClose = { closeDetail() }
+                    onClose = { closeDetail(returnFade) }
                 ) { close ->
                     val vm: PlaylistDetailViewModel = viewModel(factory = graph.viewModelFactory)
                     PlaylistDetailScreen(
@@ -403,48 +430,19 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
             // 组合阶段不再读 sheetProgress.value，歌词/Haze 不再跟着拖动逐帧重组。
             // 圆角常驻：收起时正好是胶囊的 26dp，展开后仍是 26dp
             val cornerPx = with(density) { 26.dp.toPx() }
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val progress = sheetProgress.value
-                        val win = PlayerSheet.window(capsule, progress, size.width, size.height)
-                        // 3.3.7-r：圆角不提前收 0。窗口顶边还离屏幕顶很远时一直保持 28dp，
-                        //   真机反馈"上拉时 Now Playing 顶部像被裁掉"就是因为中后段圆角被收没了。
-                        val corner = if (progress >= 0.995f) cornerPx
-                        else minOf(28.dp.toPx(), win.top)
-                        shape = windowShape(win, corner)
-                        clip = true
-                    }
+            PlayerSheetWindow(
+                capsule = capsule,
+                progress = { sheetProgress.value },
+                cornerPx = PlayerSheet.corner(cornerPx, 0f)
             ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                        // 3.3.3-r：进度只在绘制阶段读取，避免整棵播放页每帧重组。
-                        val progress = sheetProgress.value
-                        val (dx, dy) = PlayerSheet.offset(capsule, progress)
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        translationX = dx
-                        translationY = dy
-                        // 3.3.9-r：内容自己再按窗口圆角裁一次。模糊/离屏图层偶尔会绕过
-                        //   外层 clip，真机上就表现为"顶角像被裁了一刀"。
-                        val corner = if (progress >= 0.995f) 26.dp.toPx()
-                        else minOf(28.dp.toPx(), capsule.top * progress)
-                        shape = RoundedCornerShape(corner)
-                        clip = true
-                    }
-                ) {
-                    // 正文（歌词页）：拉过 28% 才开始组合。
-                    //   之前从第一帧就组合整页歌词 + 毛玻璃，每帧重组 → 拖动明显掉帧。
-                    FullPlayerScreen(
-                        vm = playerVm,
-                        onClose = { closePlayer() },
-                        modifier = Modifier.fillMaxSize(),
-                        heroProgress = { sheetProgress.value },
-                        onStatusBarTopPx = { playerStatusBarTopPx = it }
-                    )
-                }
+                // 正文（歌词页）：保持全屏约束，窗口只负责显示范围，避免拖动时歌词重排。
+                FullPlayerScreen(
+                    vm = playerVm,
+                    onClose = { closePlayer() },
+                    modifier = Modifier.fillMaxSize(),
+                    heroProgress = { sheetProgress.value },
+                    onStatusBarTopPx = { playerStatusBarTopPx = it }
+                )
             }
         }
 
@@ -474,6 +472,69 @@ fun AppNavHost(graph: AppGraph, autoOpenPlayer: Boolean = false) {
             }
         }
 
+    }
+}
+
+/**
+ * 播放页圆角窗：外层把窗口放到宿主坐标，内层只在自己的窗口局部坐标裁切。
+ * 正文仍按全屏尺寸测量，避免拖动过程中歌词/Haze 重新排版。
+ */
+@Composable
+private fun PlayerSheetWindow(
+    capsule: Rect,
+    progress: () -> Float,
+    cornerPx: Float,
+    content: @Composable () -> Unit
+) {
+    val density = LocalDensity.current
+    val corner = with(density) { cornerPx.toDp() }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val pageWidthPx = with(density) { maxWidth.toPx() }.roundToInt().coerceAtLeast(1)
+        val pageHeightPx = with(density) { maxHeight.toPx() }.roundToInt().coerceAtLeast(1)
+        Layout(
+            modifier = Modifier.fillMaxSize(),
+            content = {
+                Layout(
+                    modifier = Modifier.clip(RoundedCornerShape(corner)),
+                    content = content,
+                    measurePolicy = { measurables, _ ->
+                        val win = PlayerSheet.window(
+                            capsule,
+                            progress(),
+                            pageWidthPx.toFloat(),
+                            pageHeightPx.toFloat()
+                        )
+                        val child = measurables.single().measure(
+                            Constraints.fixed(pageWidthPx, pageHeightPx)
+                        )
+                        layout(
+                            win.width.roundToInt().coerceAtLeast(1),
+                            win.height.roundToInt().coerceAtLeast(1)
+                        ) {
+                            child.place(0, 0)
+                        }
+                    }
+                )
+            },
+            measurePolicy = { measurables, constraints ->
+                val win = PlayerSheet.window(
+                    capsule,
+                    progress(),
+                    pageWidthPx.toFloat(),
+                    pageHeightPx.toFloat()
+                )
+                val window = measurables.single().measure(
+                    Constraints.fixed(
+                        win.width.roundToInt().coerceAtLeast(1),
+                        win.height.roundToInt().coerceAtLeast(1)
+                    )
+                )
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    window.place(win.left.roundToInt(), win.top.roundToInt())
+                }
+            }
+        )
     }
 }
 
@@ -717,6 +778,10 @@ private fun DetailHost(
     handoff: CoverHandoff? = null,
     /** 起飞时藏起来的源卡片 key；落回卡片那一帧再显示 */
     hideKey: String? = null,
+    /** 源卡自己的圆角；默认 24dp */
+    cardCorner: Dp = 24.dp,
+    /** 返回末段飞行层淡出，和源卡交叉；墙上格子用 */
+    returnFade: Boolean = false,
     onOpen: () -> Unit,
     onClose: () -> Unit,
     content: @Composable (close: () -> Unit) -> Unit
@@ -724,7 +789,13 @@ private fun DetailHost(
     DisposableEffect(Unit) {
         if (origin != null && hideKey != null) handoff?.hiddenKey = hideKey
         onOpen()
-        onDispose { if (hideKey != null && handoff?.hiddenKey == hideKey) handoff.hiddenKey = null }
+        onDispose {
+            // 退栈动画仍由根级 scope 驱动时，详情页可能先 dispose；此时不能
+            // 提前显示源卡，否则飞行层尚未落地就会出现双封面/闪帧。
+            if (!closing() && hideKey != null && handoff?.hiddenKey == hideKey) {
+                handoff.hiddenKey = null
+            }
+        }
     }
 
     BackHandler(enabled = !closing()) { onClose() }
@@ -744,7 +815,19 @@ private fun DetailHost(
                 .background(Color.Black.copy(alpha = 0.32f))
         )
         // 3.0.5-r：桌面图标式打开 —— 卡片外框 + 先封面、后控件（见 core-ui ContainerTransform）
-        ContainerTransformBox(origin = origin, progress = progress, closing = closing) {
+        ContainerTransformBox(
+            origin = origin,
+            progress = progress,
+            closing = closing,
+            cardCorner = cardCorner,
+            closingAlpha = {
+                if (returnFade) {
+                    (progress() / DETAIL_RETURN_FADE).coerceIn(0f, 1f)
+                } else {
+                    1f
+                }
+            }
+        ) {
             content({ onClose() })
         }
     }
@@ -752,6 +835,8 @@ private fun DetailHost(
 
 private const val DETAIL_OPEN_MS = 620
 private const val DETAIL_CLOSE_MS = 560
+/** 墙卡返回末段交叉交接占整段返回的比例 */
+private const val DETAIL_RETURN_FADE = 0.28f
 private val DETAIL_CARD_CORNER = 24.dp
 private val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 

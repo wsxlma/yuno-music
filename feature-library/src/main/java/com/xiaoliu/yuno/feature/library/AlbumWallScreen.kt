@@ -273,6 +273,9 @@ fun AlbumWallScreen(
             ) {
                 cards.forEach { card ->
                     key(card.slot) {
+                    // 同一张专辑可能在墙上出现多次：隐藏/交接必须按**格子**，不能按专辑 id，
+                    // 否则长按一张会让所有同 id 的格子一起留白。
+                    val instanceKey = "wall:${card.slot}"
                     WallCard(
                         item = card.item,
                         widthPx = card.widthPx,
@@ -288,18 +291,34 @@ fun AlbumWallScreen(
                             val steps = (card.x + card.y) / unitPx
                             (steps * 26f).roundToInt().coerceIn(0, 420).toLong()
                         },
-                        itemKey = (card.item as? WallItem.AlbumTile)?.album?.id
-                            ?: (card.item as? WallItem.PlaylistTile)?.playlist?.id,
+                        itemKey = instanceKey,
                         onSelect = { vm.select(card.slot) },
                         onLongPress = { rect ->
-                            // 3.0.4-r 一镜到底：整页从这张格子按比例长出来（长条、巨卡都一样）
+                            // 3.0.4-r 一镜到底：整页从这张格子按比例长出来（长条、巨卡都一样）。
+                            // 墙上卡面是 2dp 直角 + Fit 模糊延伸，和详情页差得多，返回末段
+                            // 用交叉交接代替硬切。
+                            val cornerPx = with(density) { 2.dp.toPx() }
                             when (val it = card.item) {
                                 is WallItem.AlbumTile -> {
-                                    handoff?.offer(it.album.id, rect, it.album.artworkUrl.orEmpty())
+                                    handoff?.offer(
+                                        key = instanceKey,
+                                        rect = rect,
+                                        url = it.album.artworkUrl.orEmpty(),
+                                        cornerPx = cornerPx,
+                                        returnFade = true,
+                                        matchKey = it.album.id
+                                    )
                                     onAlbumDetail(it.album)
                                 }
                                 is WallItem.PlaylistTile -> {
-                                    handoff?.offer(it.playlist.id, rect, it.playlist.artworkUrl.orEmpty())
+                                    handoff?.offer(
+                                        key = instanceKey,
+                                        rect = rect,
+                                        url = it.playlist.artworkUrl.orEmpty(),
+                                        cornerPx = cornerPx,
+                                        returnFade = true,
+                                        matchKey = it.playlist.id
+                                    )
                                     onPlaylistDetail(it.playlist)
                                 }
                             }

@@ -37,7 +37,9 @@ class PlayerViewModel(
     // ---------------- 窄流：谁需要谁订阅 ----------------
 
     val trackFlow: Flow<Track?> = playback
-        .map { it.currentTrack }
+        // 点歌先挂占位 MediaItem、解析后再 replace 成真实流，streamUrl 会变化；
+        // UI 只关心歌曲身份，不能因此把同一首歌当成新歌重新加载歌词。
+        .map { it.currentTrack?.copy(streamUrl = "") }
         .distinctUntilChanged()
 
     /** 高频画面使用的时钟；轮询只校准锚点，帧内位置由界面推算。 */
@@ -84,6 +86,7 @@ class PlayerViewModel(
     val lyricsLoading: StateFlow<Boolean> = _lyricsLoading.asStateFlow()
 
     private var lyricsJob: Job? = null
+    private var lyricsTrackId: String? = null
 
     init {
         viewModelScope.launch {
@@ -99,6 +102,9 @@ class PlayerViewModel(
     }
 
     private fun loadLyrics(track: Track) {
+        // 占位项 → 真实流项可能只差 streamUrl；同一首歌不要清空歌词再加载一次。
+        if (lyricsTrackId == track.id && (lyricsJob?.isActive == true || _lyrics.value != null)) return
+        lyricsTrackId = track.id
         lyricsJob?.cancel()
         lyricsJob = viewModelScope.launch {
             _lyricsLoading.value = true

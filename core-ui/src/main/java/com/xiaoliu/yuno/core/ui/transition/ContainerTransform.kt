@@ -80,7 +80,10 @@ object ContainerTransform {
             Phases(
                 cover = 1f - CoverEase.transform(seg(u, 0.18f, 1f)),
                 unroll = 1f - UnrollEase.transform(seg(u, 0f, 0.45f)),
-                reveal = 1f - RetractEase.transform(seg(u, 0f, 0.40f))
+                // 收回时浮层/拼贴额外内容要一直跟着飞行层，直到源卡真正接管。
+                // 旧版前 40% 就撤掉，最近七天卡会先从七圆跳成三圆，再在末帧交接。
+                // 与 CoverHandoff 的最后 12% 交接保持同一时间轴。
+                reveal = 1f - RetractEase.transform(seg(u, 0.88f, 1f))
             )
         }
     }
@@ -137,12 +140,20 @@ val LocalDetailBackdrop = staticCompositionLocalOf<() -> Float> { { 1f } }
 val LocalDetailClosing = staticCompositionLocalOf<() -> Boolean> { { false } }
 
 /** 跟着 [LocalDetailReveal] 淡入并轻微上移（绘制阶段读，不重组）。 */
-fun Modifier.detailReveal(): Modifier = composed {
+fun Modifier.detailReveal(hideOnClosing: Boolean = false): Modifier = composed {
     val reveal = LocalDetailReveal.current
+    val closing = LocalDetailClosing.current
     graphicsLayer {
         val v = reveal().coerceIn(0f, 1f)
-        alpha = v
-        translationY = (1f - v) * 24.dp.toPx()
+        // 返回按钮不是页面内容的一部分：关闭首帧就消失，避免它跟着
+        // 整页 reveal 慢慢下滑，和飞行封面/渐变形成两套时间轴。
+        if (hideOnClosing && closing()) {
+            alpha = 0f
+            translationY = 0f
+        } else {
+            alpha = v
+            translationY = (1f - v) * 24.dp.toPx()
+        }
     }
 }
 
@@ -183,6 +194,8 @@ fun ContainerTransformBox(
     closing: () -> Boolean = { false },
     backShrink: () -> Float = { 0f },
     cardCorner: Dp = 24.dp,
+    /** 返回末段飞行层透明度；默认 1。源卡和详情页卡面样式差得远时用来做交接带。 */
+    closingAlpha: () -> Float = { 1f },
     content: @Composable () -> Unit
 ) {
     val cornerPx = with(LocalDensity.current) { cardCorner.toPx() }
@@ -223,12 +236,12 @@ fun ContainerTransformBox(
                     //   3.1.4-r 用 closing() 判断：动画播完把 detailClosing 置回 false，
                     //   而退栈的详情页还会再被组合几百毫秒 → alpha 跳回 1 →
                     //   "一下有渐变、一下没有、抽好几下"。现在 p 单调，不可能反复。
-                    // 3.3.7-r：返回全程保持不透明，最后 p=0 那一帧直接把画面交给源卡。
-                    //   之前的 p/0.12 淡出 + 源卡淡入，等于"飞行图落地、原位图再亮起"，
-                    //   本质是两张图交叉；现在飞行层一帧都不淡，落地即同一张图。
-                    //   打开仍保留前 12% 淡入，避免起飞第一帧闪出主页背景。
+                    // 返回全程保持不透明，直到详情宿主真正离开组合。
+                    // p=0 时飞行层已与源卡重合；若此帧先把 alpha 置 0，NavHost
+                    // 的退栈占时动画会露出一帧黑底。源卡交接由 CoverHandoff 统一完成。
+                    // 打开仍保留前 12% 淡入，避免起飞第一帧闪出主页背景。
                     alpha = if (closing()) {
-                        if (p <= 0.002f) 0f else 1f
+                        closingAlpha().coerceIn(0f, 1f)
                     } else {
                         (p / 0.12f).coerceIn(0f, 1f)
                     }

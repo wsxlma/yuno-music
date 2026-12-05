@@ -38,4 +38,15 @@ class PlayerSheetTest {
         }
         assertEquals(2200f, prevTop, 0.5f)
     }
-}
+
+    @Test
+    fun cornerStaysStableDuringDrag() {
+        val radius = 26f
+        var t = 0f
+        while (t <= 1f) {
+            assertEquals(radius, PlayerSheet.corner(radius, t), 0.001f)
+            t += 0.01f
+        }
+    }
+
+    }

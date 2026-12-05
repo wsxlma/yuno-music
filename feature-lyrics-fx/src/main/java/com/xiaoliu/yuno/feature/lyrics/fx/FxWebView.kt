@@ -24,6 +24,7 @@ import com.xiaoliu.yuno.core.model.AudioBands
 import com.xiaoliu.yuno.core.model.LyricLine
 import com.xiaoliu.yuno.core.model.LyricsTimeline
 import com.xiaoliu.yuno.core.model.PlaybackClock
+import com.xiaoliu.yuno.core.network.YunoLog
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,6 +74,8 @@ fun FxWebView(
     bgScrim: Float = 0.8f,
     /** 封面偏白系时整块反色：不用封面色背景，直接深灰黑底 */
     bgInvert: Boolean = false,
+    /** 镜台三档音频反应；其它模式忽略。 */
+    dioramaIntensity: String = "standard",
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -86,6 +89,7 @@ fun FxWebView(
     snap.isPlaying = isPlaying; snap.accentHex = accentHex; snap.coverUrl = coverUrl
     snap.bgScrim = bgScrim
     snap.bgInvert = bgInvert
+    snap.dioramaIntensity = dioramaIntensity
 
     // 音频频段：独立协程收集，不触发重组；进度 Job 里读最新值
     val bandsState = remember { mutableStateOf(AudioBands.Silent) }
@@ -97,6 +101,7 @@ fun FxWebView(
 
     // WebView：onPageFinished → bridge 发第一次 config（YunoFeed 此时已注册）
     val webView = remember {
+        YunoLog.d("Fx", "WebView created; mode=$mode")
         createWebView(context) { bridge.sendConfig() }
     }
     bridge.bindWebView(webView)
@@ -124,7 +129,7 @@ fun FxWebView(
     // ── Config 重发（切歌 / 切模式 / 换色 / 初始 key 变化）──
     // onPageFinished 已经发过第一次；LaunchedEffect 在 key 真正变化时补发，
     // 两次调用 sendConfig 之间如果 snap 内容没变，JS 侧 Folia 的 state merge 是幂等的，不会闪。
-    LaunchedEffect(lines, mode, songTitle, songArtist, durationMs, accentHex) {
+    LaunchedEffect(lines, mode, songTitle, songArtist, durationMs, accentHex, dioramaIntensity) {
         bridge.sendConfig()
     }
 
@@ -138,6 +143,7 @@ fun FxWebView(
         onDispose {
             bridge.destroy()
             webView.destroy()
+            YunoLog.d("Fx", "WebView destroyed; mode=$mode")
         }
     }
 }
@@ -158,6 +164,7 @@ class ConfigSnapshot {
     @Volatile var coverUrl: String = ""
     @Volatile var bgScrim: Float = 0.8f
     @Volatile var bgInvert: Boolean = false
+    @Volatile var dioramaIntensity: String = "standard"
     @Volatile var anchorTimeSec: Double = 0.0
 }
 
@@ -304,9 +311,11 @@ class FxWebViewBridge(private val snap: ConfigSnapshot) {
         val coverJson = if (snap.coverUrl.isEmpty()) "null" else "\"${jsEsc(snap.coverUrl)}\""
         // accentColor = 封面取色；secondaryColor = primaryColor（去蓝字预告）；
         // backgroundColor = transparent（Compose 层控制底色）
-        val themeJson = """{"name":"yuno","backgroundColor":"transparent","primaryColor":"#FFFFFF","accentColor":"${snap.accentHex}","secondaryColor":"#FFFFFF","fontStyle":"sans","animationIntensity":"normal"}"""
+        val animationIntensity = if (snap.dioramaIntensity == "high") "chaotic"
+        else if (snap.dioramaIntensity == "quiet") "calm" else "normal"
+        val themeJson = """{"name":"yuno","backgroundColor":"transparent","primaryColor":"#FFFFFF","accentColor":"${snap.accentHex}","secondaryColor":"#FFFFFF","fontStyle":"sans","animationIntensity":"$animationIntensity"}"""
 
-        return """{"lines":$linesJson,"mode":"${jsEsc(snap.mode)}","songTitle":$titleJson,"songArtist":$artistJson,"songId":"${jsEsc(snap.songId)}","coverUrl":$coverJson,"durationSec":${snap.durationMs / 1000.0},"currentTimeSec":${snap.anchorTimeSec},"paused":${!snap.isPlaying},"theme":$themeJson,"bgScrim":${snap.bgScrim},"bgInvert":${snap.bgInvert}}"""
+        return """{"lines":$linesJson,"mode":"${jsEsc(snap.mode)}","songTitle":$titleJson,"songArtist":$artistJson,"songId":"${jsEsc(snap.songId)}","coverUrl":$coverJson,"durationSec":${snap.durationMs / 1000.0},"currentTimeSec":${snap.anchorTimeSec},"paused":${!snap.isPlaying},"theme":$themeJson,"bgScrim":${snap.bgScrim},"bgInvert":${snap.bgInvert},"dioramaIntensity":"${jsEsc(snap.dioramaIntensity)}"}"""
     }
 
     private fun jsEsc(s: String): String = s

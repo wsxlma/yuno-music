@@ -1,81 +1,43 @@
 package com.xiaoliu.yuno.feature.detail
 
 import com.xiaoliu.yuno.core.ui.transition.HeroBackdropImage
-import com.xiaoliu.yuno.core.ui.transition.reportCoverHeight
 import com.xiaoliu.yuno.core.ui.transition.LocalDetailClosing
-import com.xiaoliu.yuno.core.ui.transition.LocalDetailReveal
-import com.xiaoliu.yuno.core.ui.transition.detailReveal
-import coil3.compose.AsyncImage
-import coil3.compose.rememberAsyncImagePainter
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.blur
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
-import com.xiaoliu.yuno.core.ui.formatDuration
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.xiaoliu.yuno.core.ui.component.ArtworkImage
-import com.xiaoliu.yuno.core.ui.component.GlassIconButton
-import com.xiaoliu.yuno.core.ui.component.TrackRow
-import com.xiaoliu.yuno.core.ui.component.YunoLoadingCircle
 import com.xiaoliu.yuno.core.ui.component.rememberArtworkPalette
-import com.xiaoliu.yuno.core.ui.component.rememberLiquidGlassStyle
-import com.xiaoliu.yuno.core.ui.theme.YunoInk
+import com.xiaoliu.yuno.data.cache.SongCache
 import com.xiaoliu.yuno.core.ui.theme.YunoTextSecondary
 import dev.chrisbanes.haze.ExperimentalHazeApi
-import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.hazeSource
 
 // ============================================================================
-// 歌单详情 —— 与专辑详情同工艺（M3 质感 + 液态玻璃信息卡）：
-//   · 资料库歌单点进来 → 封面头图 + 信息卡 + 曲目列表
-//   · 「播放全部 / 随机播放」直接整单入队
+// 歌单详情 —— 3.7.4-r 起与专辑详情完全同一套设计语言（CollectionDetail 共享件）：
+//   满宽封面头图 + 居中标题块 + 三键操作行（随机 / 白色播放胶囊 / 下载）+ 主题色歌曲行。
 // ============================================================================
 
 @OptIn(ExperimentalHazeApi::class)
@@ -89,59 +51,72 @@ fun PlaylistDetailScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val detail = state.detail
     val palette = rememberArtworkPalette(detail?.playlist?.artworkUrl)
+    val pageTheme = com.xiaoliu.yuno.core.ui.theme.ArtworkTheme.from(palette.edge)
+    val cacheProgress by SongCache.progress.collectAsStateWithLifecycle()
 
     Box(
         modifier
             .fillMaxSize()
             .hazeSource(hazeState)
+            .background(pageTheme.background)
     ) {
-        // 3.0.4-r：底色与专辑页同一套取色（封面底部种子 + 深色档降饱和）
-        val pageTheme = com.xiaoliu.yuno.core.ui.theme.ArtworkTheme.from(palette.edge)
+        HeroBackdropImage(detail?.playlist?.artworkUrl.orEmpty(), Modifier.fillMaxSize())
         Box(
             Modifier
                 .fillMaxSize()
-                .background(pageTheme.background)
-        ) {
-            // 3.3.6-r：与专辑页同一套修法——模糊底图整页常驻，不跟列表滚走。
-            HeroBackdropImage(detail?.playlist?.artworkUrl.orEmpty(), Modifier.fillMaxSize())
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to pageTheme.background.copy(alpha = 0.50f),
-                            0.20f to pageTheme.background.copy(alpha = 0.55f),
-                            0.55f to pageTheme.background.copy(alpha = 0.68f),
-                            1f to pageTheme.background.copy(alpha = 0.84f)
-                        )
+                .background(
+                    Brush.verticalGradient(
+                        0f to pageTheme.background.copy(alpha = 0.50f),
+                        0.20f to pageTheme.background.copy(alpha = 0.55f),
+                        0.55f to pageTheme.background.copy(alpha = 0.68f),
+                        1f to pageTheme.background.copy(alpha = 0.84f)
                     )
-            )
+                )
+        )
+
+        val listState = rememberLazyListState()
+        val closingLambda = LocalDetailClosing.current
+        LaunchedEffect(Unit) {
+            snapshotFlow { closingLambda() }.collect { closing ->
+                if (closing) runCatching { listState.scrollToItem(0) }
+            }
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
-            // 底部留出迷你播放器的高度（64dp 胶囊 + 间距 + 导航栏），
-            // 否则最后一首歌会被控制器永久挡住、点不到
-            contentPadding = PaddingValues(bottom = 140.dp)
+            contentPadding = PaddingValues(bottom = 168.dp)
         ) {
             item(key = "hero") {
-                PldHero(
+                CollectionHero(
                     artworkUrl = detail?.playlist?.artworkUrl.orEmpty(),
                     theme = pageTheme.background,
-                    onBack = onBack,
-                    hazeState = hazeState
+                    onBack = onBack
                 )
             }
 
             item(key = "head") {
-                PldTitleBlock(
+                CollectionHead(
                     title = detail?.playlist?.name.orEmpty(),
-                    curator = detail?.playlist?.curator.orEmpty(),
+                    artist = detail?.playlist?.curator.orEmpty(),
                     meta = buildPlaylistMeta(state)
                 )
             }
 
-            item(key = "actions") { PldActionRow(vm = vm, hazeState = hazeState) }
+            item(key = "actions") {
+                CollectionActions(
+                    onShuffle = { vm.playAll(shuffle = true) },
+                    onPlay = { vm.playAll(shuffle = false) },
+                    trailingIcon = Icons.Rounded.Download,
+                    trailingDescription = "缓存整张歌单",
+                    onTrailing = { vm.downloadAll() }
+                )
+            }
+
+            val p = cacheProgress
+            if (p != null) {
+                item(key = "cache_progress") { CacheProgressRow(p) }
+            }
 
             when {
                 state.loading -> item(key = "loading") { PldLoading() }
@@ -152,15 +127,13 @@ fun PlaylistDetailScreen(
                     items = detail.tracks,
                     key = { _, t -> t.id }
                 ) { index, track ->
-                    TrackRow(
+                    CollectionTrackRow(
                         track = track,
+                        index = index + 1,
+                        theme = pageTheme.background,
                         onClick = { vm.playTrack(track) },
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        leadingIndex = index + 1,
-                        leadingArtwork = true,
-                        trailingText = formatDuration(track.durationMs),
-                        onAddToQueue = { vm.addToQueue(it) },
-                        onPlayNext = { vm.playNext(it) }
+                        onPlayNext = { vm.playNext(track) },
+                        onAddToQueue = { vm.addToQueue(track) }
                     )
                 }
             }
@@ -168,192 +141,18 @@ fun PlaylistDetailScreen(
     }
 }
 
-/**
- * 歌单页顶部（3.0.4-r，与专辑页 / 集合页同一版式）。
- * 封面满宽 1:1 从屏幕最顶开始（状态栏图标浮在图上）；底下同图放大重模糊 + 主题色渐变；
- * 清晰封面底部 30% 用 DstIn 渐隐进模糊底。替换掉旧版中间那个圆角方框 + 玻璃信息卡。
- */
 @Composable
-private fun PldHero(
-    artworkUrl: String,
-    theme: Color,
-    onBack: () -> Unit,
-    hazeState: HazeState
-) {
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val detailMask = LocalDetailReveal.current
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val coverSize = maxWidth
-        // 3.0.9-r：封面按图片真实长宽比铺开，不再固定 1:1（竖版封面会被裁掉上下）
-        val probe = rememberAsyncImagePainter(artworkUrl)
-        val intrinsic = probe.intrinsicSize
-        val aspect = if (intrinsic.width > 0f && intrinsic.height > 0f) {
-            intrinsic.width / intrinsic.height
-        } else 1f
-        val coverHeight = coverSize / aspect.coerceIn(0.72f, 1f)
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(coverHeight + 48.dp)
-                .clipToBounds()
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(coverHeight)
-                    .reportCoverHeight()
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0f to Color.Black,
-                                0.70f to Color.Black,
-                                1f to Color.Black.copy(alpha = 1f - detailMask().coerceIn(0f, 1f))
-                            ),
-                            blendMode = BlendMode.DstIn
-                        )
-                    }
-            ) {
-                AsyncImage(
-                    model = artworkUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(statusTop + 56.dp)
-                    .detailReveal()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.42f),
-                            1f to Color.Transparent
-                        )
-                    )
-            )
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .detailReveal()
-                    .statusBarsPadding()
-                    .padding(start = 14.dp, top = 12.dp)
-            ) {
-                GlassIconButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    onClick = onBack,
-                    hazeState = hazeState
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PldTitleBlock(title: String, curator: String, meta: String) {
-    Column(
-        Modifier
+private fun CacheProgressRow(p: SongCache.Progress) {
+    Text(
+        text = if (p.done < p.total) "正在缓存 ${p.done}/${p.total}：${p.title}"
+        else "缓存完成（失败 ${p.failed}）",
+        color = Color.White.copy(alpha = 0.72f),
+        fontSize = 13.sp,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = title,
-            color = Color.White,
-            fontSize = MaterialTheme.typography.headlineSmall.fontSize,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
-        )
-        if (curator.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = curator,
-                color = Color.White.copy(alpha = 0.78f),
-                fontSize = MaterialTheme.typography.bodyLarge.fontSize,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        if (meta.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = meta,
-                color = Color.White.copy(alpha = 0.5f),
-                fontSize = MaterialTheme.typography.bodySmall.fontSize,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-}
-
-@Composable
-private fun PldActionRow(vm: PlaylistDetailViewModel, hazeState: HazeState) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        PldPillAction(
-            text = "播放全部",
-            icon = Icons.Rounded.PlayArrow,
-            onClick = { vm.playAll(shuffle = false) },
-            hazeState = hazeState,
-            modifier = Modifier.weight(1f)
-        )
-        PldPillAction(
-            text = "随机播放",
-            icon = Icons.Rounded.Shuffle,
-            onClick = { vm.playAll(shuffle = true) },
-            hazeState = hazeState,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@OptIn(ExperimentalHazeApi::class)
-@Composable
-private fun PldPillAction(
-    text: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    hazeState: HazeState,
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(999.dp)
-    val style = rememberLiquidGlassStyle(shape = shape)
-    Row(
-        modifier = modifier
-            .height(46.dp)
-            .hazeGlass(
-                input = HazeInput.Backdrop(hazeState),
-                style = style
-            )
-            .clip(shape)
-            .clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(Modifier.width(7.dp))
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = MaterialTheme.typography.labelLarge.fontSize,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
+            .padding(horizontal = 28.dp, vertical = 4.dp)
+    )
 }
 
 private fun buildPlaylistMeta(state: PlaylistDetailUiState): String {
@@ -372,10 +171,9 @@ private fun PldLoading() {
         Modifier
             .fillMaxWidth()
             .padding(vertical = 36.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        YunoLoadingCircle()
+        com.xiaoliu.yuno.core.ui.component.YunoLoadingCircle()
         Text(
             text = "正在加载…",
             color = YunoTextSecondary,
@@ -399,4 +197,3 @@ private fun PldHintText(text: String) {
         )
     }
 }
-
