@@ -48,11 +48,26 @@ object SongCache {
         val done: Int,
         val total: Int,
         val title: String,
-        val failed: Int = 0
+        val failed: Int = 0,
+        val lastError: String? = null,
+        /** 1 = 第一遍全量；2 = 限流堆叠重跑；3 = 逐首补下 */
+        val phase: Int = 1
     )
 
     private const val MANIFEST = "manifest.m3u8"
     private const val INDEX = "index.json"
+
+    // —— 限流友好的节奏（小刘钦定：宁可多等，也不频繁重试，避免账号被封）——
+    /** 第一遍：歌与歌之间隔 8 秒 */
+    private const val SPACING_MS = 8_000L
+    /** 第二遍（把被限流的堆在一起重跑）开始前等 2 分钟，歌间隔 15 秒 */
+    private const val BATCH_WAIT_MS = 120_000L
+    private const val BATCH_SPACING_MS = 15_000L
+    /** 第三遍（逐首补下）每首之前等 1 分钟 */
+    private const val SINGLE_WAIT_MS = 60_000L
+
+    @Volatile
+    private var lastFailure: String? = null
 
     private val headers = mapOf(
         "User-Agent" to
@@ -95,34 +110,80 @@ object SongCache {
         return f.takeIf { it.exists() && it.length() > 0 }
     }
 
+    /**
+     * 整张歌单缓存 —— 三段式，绝不硬刚 Apple 的限流：
+     *   第一遍：完整过一遍，歌与歌之间留间隔；
+     *   第二遍：把第一遍没下来的堆在一起，隔一段时间再整批跑；
+     *   第三遍：还剩的逐首补下，每首之前等更久。
+     * 单次请求**不重试**（频繁重试最容易触发封号）。
+     */
     suspend fun downloadAll(tracks: List<Track>) {
         if (!initialized || tracks.isEmpty()) return
-        _progress.value = Progress(0, tracks.size, "")
+        val pending = tracks.toMutableList()
+        var done = 0
         var failed = 0
-        tracks.forEachIndexed { index, track ->
-            val ok = runCatching { download(track) }.getOrDefault(false)
-            if (!ok) failed++
-            _progress.value = Progress(index + 1, tracks.size, track.title, failed)
+
+        suspend fun runPass(list: List<Track>, phase: Int, spacing: Long) {
+            list.forEachIndexed { index, track ->
+                val ok = runCatching { download(track) }.getOrDefault(false)
+                done++
+                if (!ok) failed++
+                _progress.value = Progress(
+                    done = done,
+                    total = tracks.size,
+                    title = track.title,
+                    failed = failed,
+                    lastError = if (ok) null else lastFailure,
+                    phase = phase
+                )
+                if (index < list.lastIndex) delay(spacing)
+            }
         }
+
+        _progress.value = Progress(0, tracks.size, "", phase = 1)
+        runPass(pending.toList(), phase = 1, spacing = SPACING_MS)
+
+        // 第二遍：只跑没下来的
+        val round2 = pending.filterNot { isCached(it.id) }
+        if (round2.isNotEmpty()) {
+            delay(BATCH_WAIT_MS)
+            runPass(round2, phase = 2, spacing = BATCH_SPACING_MS)
+        }
+
+        // 第三遍：还剩的逐首慢慢补
+        val round3 = pending.filterNot { isCached(it.id) }
+        if (round3.isNotEmpty()) {
+            round3.forEach { track ->
+                delay(SINGLE_WAIT_MS)
+                runPass(listOf(track), phase = 3, spacing = 0L)
+            }
+        }
+
         delay(1500)
         _progress.value = null
     }
 
+    /** 单首缓存：每个请求只打一次，失败就交给下一遍，不在原地重试。 */
     suspend fun download(track: Track): Boolean = mutex.withLock {
         if (!initialized) return@withLock false
         if (isCached(track.id)) return@withLock true
 
-        val url = playbackApi.fetchStreamUrl(
+        val leaseUrl = playbackApi.fetchStreamUrl(
             songId = track.id,
             allowAtmos = com.xiaoliu.yuno.core.network.AudioQuality.dolbyAtmosEnabled,
             quality = CachePref.toAudioQuality()
-        ) ?: return@withLock false
+        )
+        if (leaseUrl == null) {
+            lastFailure = "取流授权失败（可能被限流）"
+            YunoLog.e("Cache", "lease failed ${track.title} (${track.id})")
+            return@withLock false
+        }
 
         val tmp = File(root, ".tmp_${track.id}")
         tmp.deleteRecursively()
         tmp.mkdirs()
         try {
-            val manifestText = cacheManifest(url, tmp, depth = 0)
+            val manifestText = cacheManifest(leaseUrl, tmp, depth = 0)
             File(tmp, MANIFEST).writeText(manifestText, Charsets.UTF_8)
 
             val finalDir = File(root, track.id)
@@ -147,6 +208,7 @@ object SongCache {
             true
         } catch (e: Exception) {
             runCatching { tmp.deleteRecursively() }
+            lastFailure = e.message ?: e::class.simpleName
             YunoLog.e("Cache", "download failed ${track.title} (${track.id}): ${e.message}")
             false
         }
@@ -163,7 +225,7 @@ object SongCache {
     /** 递归处理清单：master 清单先跟随第一个 variant，再逐行重写为本地文件名。 */
     private suspend fun cacheManifest(url: String, dir: File, depth: Int): String {
         if (depth > 1) throw IOException("manifest nesting too deep")
-        val text = Http.get(url, headers)
+        val text = getText(url)
         // FairPlay（skd:// + SAMPLE-AES）清单缓存下来也播不了，直接判失败，
         // 免得把一份解不了的加密文件写进磁盘（3.7.4-r 真机 65/65 失败根因）。
         if (!isWidevinePlayable(text)) {
@@ -248,15 +310,19 @@ object SongCache {
         val request = Request.Builder().url(url).get().apply {
             headers.forEach { (k, v) -> header(k, v) }
         }.build()
+        // 只打一次：失败不原地重试，交给 downloadAll 的下一遍
         Http.client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $url")
-            val body = resp.body ?: throw IOException("empty body: $url")
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            val body = resp.body ?: throw IOException("empty body")
             target.parentFile?.mkdirs()
             body.byteStream().use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
             }
         }
     }
+
+    /** 清单文本：同样只打一次。 */
+    private suspend fun getText(url: String): String = Http.get(url, headers)
 
     // ---------------- 索引 ----------------
 
