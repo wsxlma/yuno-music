@@ -56,6 +56,8 @@ object SongCache {
 
     private const val MANIFEST = "manifest.m3u8"
     private const val INDEX = "index.json"
+    /** 解密转存后的明文音频（3.8.0-r） */
+    private const val AUDIO_WAV = "audio.wav"
 
     // —— 限流友好的节奏（小刘钦定：宁可多等，也不频繁重试，避免账号被封）——
     /** 第一遍：歌与歌之间隔 8 秒 */
@@ -81,6 +83,7 @@ object SongCache {
 
     private lateinit var root: File
     private lateinit var playbackApi: ApplePlaybackApi
+    private lateinit var appContext: android.content.Context
 
     @Volatile
     private var initialized = false
@@ -93,6 +96,7 @@ object SongCache {
 
     fun init(context: Context, api: ApplePlaybackApi) {
         if (initialized) return
+        appContext = context.applicationContext
         root = File(context.filesDir, "song_cache").apply { mkdirs() }
         playbackApi = api
         _entries.value = runCatching { loadIndex() }.getOrDefault(emptyList())
@@ -101,7 +105,15 @@ object SongCache {
 
     fun totalBytes(): Long = _entries.value.sumOf { it.bytes }
 
-    fun isCached(songId: String): Boolean = localManifest(songId) != null
+    fun isCached(songId: String): Boolean =
+        localAudio(songId) != null || localManifest(songId) != null
+
+    /** 解密后的明文 WAV；存在则播放不需要任何授权（可真离线）。 */
+    fun localAudio(songId: String): File? {
+        if (!initialized) return null
+        val f = File(File(root, songId), AUDIO_WAV)
+        return f.takeIf { it.exists() && it.length() > 0 }
+    }
 
     /** 本地清单；存在即可离线取流（授权另说）。 */
     fun localManifest(songId: String): File? {
@@ -186,6 +198,9 @@ object SongCache {
             val manifestText = cacheManifest(leaseUrl, tmp, depth = 0)
             File(tmp, MANIFEST).writeText(manifestText, Charsets.UTF_8)
 
+            // 解密转存：成功就只留明文 WAV（播放不再需要证书），失败则保留加密缓存兜底
+            decryptIfPossible(tmp, track.id)
+
             val finalDir = File(root, track.id)
             finalDir.deleteRecursively()
             if (!tmp.renameTo(finalDir)) {
@@ -218,6 +233,28 @@ object SongCache {
         File(root, songId).deleteRecursively()
         _entries.value = _entries.value.filterNot { it.id == songId }
         saveIndex()
+    }
+
+    // ---------------- 解密转存 ----------------
+
+    /**
+     * 把刚下载好的加密分片解密成明文 WAV；成功就删掉加密文件与清单。
+     * 做法：伪装成一次正常播放（复用播放链路 + Widevine 授权），把 PCM 旁路落盘。
+     * 失败什么都不删——保留加密缓存兜底，播放链路照旧。
+     */
+    private suspend fun decryptIfPossible(dir: File, adamId: String) {
+        val manifest = File(dir, MANIFEST)
+        if (!manifest.exists()) return
+        val wav = File(dir, AUDIO_WAV)
+        val ok = com.xiaoliu.yuno.core.playback.OfflineCapture.captureToWav(
+            appContext,
+            android.net.Uri.fromFile(manifest).toString(),
+            adamId,
+            wav
+        )
+        if (!ok) return
+        // 明文已落盘：加密文件与清单都不再需要
+        dir.listFiles()?.forEach { if (it.name != AUDIO_WAV) it.delete() }
     }
 
     // ---------------- 清单与媒体下载 ----------------

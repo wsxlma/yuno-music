@@ -117,36 +117,9 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
-    /**
-     * 媒体源工厂 —— Widevine DRM 会话挂在它上面（Media3 1.11 的 ExoPlayer.Builder
-     * 没有 DRM 入口）。未配置凭据时给 DRM_UNSUPPORTED，preview 等未加密流不受影响。
-     */
-    private fun buildMediaSourceFactory(): DefaultMediaSourceFactory {
-        val factory = DefaultMediaSourceFactory(buildDataSourceFactory())
-        val drm = AppleWidevine.drmSessionManager(this)
-        factory.setDrmSessionManagerProvider { drm }
-        return factory
-    }
-
-    /**
-     * Apple 的 HLS 节点会校验来源：Origin / Referer / UA 都要装成网页播放器。
-     * 复用 core-network 的 OkHttp 单例（连接池共享）。
-     * 外层再包 [StreamRewriterDataSource]：把 cbcs 清单重写成 Media3 能解的形式
-     * （全曲解锁的关键一环），其余数据原样透传。
-     */
-    private fun buildDataSourceFactory(): DataSource.Factory {
-        val defaultHeaders = mapOf(
-            "User-Agent" to WEB_PLAYER_UA,
-            "Origin" to "https://music.apple.com",
-            "Referer" to "https://music.apple.com/"
-        )
-        val base = OkHttpDataSource.Factory(Http.client)
-            .setDefaultRequestProperties(defaultHeaders)
-        // DefaultDataSource 提供 file:// 支持：已缓存歌曲播放的是本地清单，
-        // 重写层照常把本地清单里的 data: key 重写成 Widevine。
-        val default = androidx.media3.datasource.DefaultDataSource.Factory(this, base)
-        return DataSource.Factory { StreamRewriterDataSource(default.createDataSource()) }
-    }
+    /** 媒体源工厂（含 Widevine DRM + 清单重写）—— 与离线解密转存共用 [PlaybackMediaSources] */
+    private fun buildMediaSourceFactory(): DefaultMediaSourceFactory =
+        PlaybackMediaSources.mediaSourceFactory(this)
 
     // ---------------- 状态上报 ----------------
 

@@ -62,6 +62,59 @@ object AppleWidevine {
             .build(AppleDrmCallback(authStore, tokenProvider))
     }
 
+    /**
+     * 单独取一份 Widevine license —— 播放链路（[AppleDrmCallback]）与缓存解密转存共用。
+     *
+     * @param challenge  CDM 生成的 license 请求
+     * @param initDataUri 清单 KEY 行的原始 `data:` URI（回传给 Apple 校验）
+     * @param adamId 曲目 id
+     */
+    suspend fun acquireLicense(challenge: ByteArray, initDataUri: String, adamId: String): ByteArray {
+        val authStore = auth ?: throw IllegalStateException("AppleWidevine not configured")
+        val tokenProvider = tokens ?: throw IllegalStateException("AppleWidevine not configured")
+        if (initDataUri.isBlank()) {
+            throw IllegalStateException("no initData captured from manifest")
+        }
+        YunoLog.d(
+            "DRM",
+            "license request: adamId=$adamId challenge=${challenge.size}B uri=${initDataUri.take(64)}"
+        )
+        // Apple 的 license 端点吃 JSON（challenge/uri 都是 base64，无转义风险，手工拼）
+        val body = buildString {
+            append("{\"challenge\":\"")
+                .append(Base64.encodeToString(challenge, Base64.NO_WRAP))
+                .append("\",")
+            append("\"key-system\":\"com.widevine.alpha\",")
+            append("\"uri\":\"").append(initDataUri).append("\",")
+            if (adamId.isNotBlank()) {
+                append("\"adamId\":\"").append(adamId).append("\",")
+            }
+            // 与 Chrome/开源实现一致为 false（资料库曲目也用 false；真机 1.0.15/16 用 true 一样被拒，
+            // 但保持与抓包外的成功实现一致更稳妥）
+            append("\"isLibrary\":false,\"user-initiated\":true}")
+        }
+
+        // 头部按 Chrome 抓包（真机 2026-10-19 web 播放器实证）一比一复刻：
+        //   x-apple-music-user-token（不是官方 API 的 Music-User-Token！）
+        //   x-apple-renewal: true / accept: application/json / origin 同源
+        val headers = LinkedHashMap<String, String>()
+        headers["Origin"] = "https://music.apple.com"
+        headers["Accept"] = "application/json"
+        headers["X-Apple-Renewal"] = "true"
+        val userToken = authStore.cached.mediaUserToken
+        if (userToken.isNotBlank()) headers["x-apple-music-user-token"] = userToken
+        tokenProvider.developerToken()?.let { headers["Authorization"] = "Bearer $it" }
+
+        val resp = Http.postJson(LICENSE_URL, body, headers)
+        YunoLog.d("DRM", "license response head: ${resp.take(160)}")
+
+        val licenseB64 = LICENSE_RE.find(resp)?.groupValues?.get(1)
+        if (licenseB64.isNullOrBlank()) {
+            throw IllegalStateException("no license field in response: ${resp.take(120)}")
+        }
+        return Base64.decode(licenseB64, Base64.DEFAULT)
+    }
+
     private class AppleDrmCallback(
         private val auth: AuthStore,
         private val tokens: DevTokenProvider
@@ -93,49 +146,8 @@ object AppleWidevine {
         ): MediaDrmCallback.Response {
             val adamId = WidevineContext.adamId()
             val initData = WidevineContext.initDataUri()
-            YunoLog.d(
-                "DRM",
-                "license request: adamId=$adamId challenge=${request.data.size}B " +
-                    "uri=${initData.take(64)}"
-            )
-            if (initData.isBlank()) {
-                throw IllegalStateException("no initData captured from manifest")
-            }
             val license = runBlocking {
-                // Apple 的 license 端点吃 JSON（challenge/uri 都是 base64，无转义风险，手工拼）
-                val body = buildString {
-                    append("{\"challenge\":\"")
-                        .append(Base64.encodeToString(request.data, Base64.NO_WRAP))
-                        .append("\",")
-                    append("\"key-system\":\"com.widevine.alpha\",")
-                    append("\"uri\":\"").append(initData).append("\",")
-                    if (adamId.isNotBlank()) {
-                        append("\"adamId\":\"").append(adamId).append("\",")
-                    }
-                    // 与 Chrome/开源实现一致为 false（资料库曲目也用 false；真机 1.0.15/16 用 true 一样被拒，
-                    // 但保持与抓包外的成功实现一致更稳妥）
-                    append("\"isLibrary\":false,\"user-initiated\":true}")
-                }
-
-                // 头部按 Chrome 抓包（真机 2026-10-19 web 播放器实证）一比一复刻：
-                //   x-apple-music-user-token（不是官方 API 的 Music-User-Token！）
-                //   x-apple-renewal: true / accept: application/json / origin 同源
-                val headers = LinkedHashMap<String, String>()
-                headers["Origin"] = "https://music.apple.com"
-                headers["Accept"] = "application/json"
-                headers["X-Apple-Renewal"] = "true"
-                val userToken = auth.cached.mediaUserToken
-                if (userToken.isNotBlank()) headers["x-apple-music-user-token"] = userToken
-                tokens.developerToken()?.let { headers["Authorization"] = "Bearer $it" }
-
-                val resp = Http.postJson(LICENSE_URL, body, headers)
-                YunoLog.d("DRM", "license response head: ${resp.take(160)}")
-
-                val licenseB64 = LICENSE_RE.find(resp)?.groupValues?.get(1)
-                if (licenseB64.isNullOrBlank()) {
-                    throw IllegalStateException("no license field in response: ${resp.take(120)}")
-                }
-                Base64.decode(licenseB64, Base64.DEFAULT)
+                acquireLicense(request.data, initData, adamId)
             }
             return MediaDrmCallback.Response(license)
         }
