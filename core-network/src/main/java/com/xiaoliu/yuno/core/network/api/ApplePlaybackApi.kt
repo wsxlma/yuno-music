@@ -38,7 +38,11 @@ class ApplePlaybackApi(
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    suspend fun fetchStreamUrl(songId: String): String? = runCatching {
+    suspend fun fetchStreamUrl(
+        songId: String,
+        allowAtmos: Boolean = AudioQuality.dolbyAtmosEnabled,
+        quality: Quality = AudioQuality.quality
+    ): String? = runCatching {
         val devToken = tokenProvider.developerToken() ?: return@runCatching null
         val userToken = auth.cached.mediaUserToken.takeIf { it.isNotBlank() }
             ?: return@runCatching null
@@ -70,7 +74,7 @@ class ApplePlaybackApi(
             .mapNotNull { a ->
                 val url = (a["URL"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
                 val flavor = (a["flavor"] as? JsonPrimitive)?.contentOrNull
-                Triple(flavor, url, flavorRank(flavor))
+                Triple(flavor, url, flavorRank(flavor, allowAtmos, quality))
             }
             .sortedBy { it.third }
 
@@ -131,41 +135,30 @@ class ApplePlaybackApi(
      * Apple 返回的 flavor 代号是自定义字符串（如 `28:ctrp256`、`30:cbcp256`），
      * 这里按**关键词**匹配而不是硬编码全串 —— 换版本也不会整个失效。
      */
-    private fun flavorRank(flavor: String?): Int {
+    private fun flavorRank(flavor: String?, allowAtmos: Boolean, quality: Quality): Int {
         if (flavor == null) return 99
         val f = flavor.lowercase()
 
-        // ⚠️ 这两条是**真机验证过能播**的优先级，绝对不能被下面的关键词匹配打乱：
-        //    28:ctrp256 → 走 StreamRewriterDataSource 重写成 SAMPLE-AES-CENC（全曲）
-        //    30:cbcp256 → 次选
-        // Beta6 我把它们一起归到"关键词 256"里打成同分，结果选中了不能解的流 → 完全无声。
-        // 这里把它们钉死在最前面，音质档位只影响它们**之后**的排序。
-        when (flavor) {
-            "28:ctrp256" -> return 0
-            "30:cbcp256" -> return 1
-        }
+        val isAtmos = DolbyCapability.isAtmosFlavor(f)
+        // Atmos 必须先于普通 AAC 全曲资产；否则 28:ctrp256 的固定优先级
+        // 会让 Atmos 候选永远选不到。
+        if (allowAtmos && isAtmos && DolbyCapability.deviceDecodesAtmos()) return -1
 
-        val isAtmos = f.contains("atmos") || f.contains("dolby") ||
-            f.contains("ec3") || f.contains("ec-3") ||
-            f.contains("ac4") || f.contains("ac-4")
+        // 音质档位真正参与排序：无损/高解析资产优先于 AAC。
+        // 注：Apple webPlayback 目前对普通订阅只返回 AAC 系资产（实测 flavors
+        // 全是 ctrp/cbcp/ibhp 的 256/64），没有 alac 时自然落回 AAC 256。
+        val wantHiRes = quality == Quality.HI_RES_LOSSLESS
         val isHiRes = f.contains("192") || f.contains("hires")
         val isLossless = f.contains("alac") || f.contains("lossless")
         val isAac256 = f.endsWith("256")
         val isAac64 = f.endsWith("64")
 
-        // Atmos 排在钉死的两条**之前**：宁可先试空间音频，试不通探测循环会
-        // 接着往下试 ctrp256/cbcp256（fetchStreamUrl 的探测是按排序逐个试的）。
-        // 设备解不了 E-AC3/AC-4 时不升 Atmos —— 硬选只会报错跌 preview。
-        val atmosPick = AudioQuality.dolbyAtmosEnabled && isAtmos &&
-            DolbyCapability.deviceDecodesAtmos()
-
         return when {
-            atmosPick -> -1
-            isHiRes && AudioQuality.quality == Quality.HI_RES_LOSSLESS -> 2
-            isHiRes -> 3
-            isLossless -> 4
-            isAac256 -> 6
-            isAac64 -> 8
+            isHiRes && wantHiRes -> 0
+            isLossless -> 1
+            isHiRes -> 2
+            isAac256 -> 3
+            isAac64 -> 5
             else -> 50
         }
     }

@@ -10,6 +10,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.xiaoliu.yuno.core.model.Track
+import com.xiaoliu.yuno.core.network.AudioQuality
 import com.xiaoliu.yuno.core.network.YunoLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,9 @@ interface StreamResolver {
      * ExoPlayer 解不了 → onPlayerError → 用这里换一条能响的流。
      */
     suspend fun resolveFallback(track: Track): Track?
+
+    /** Atmos 候选解码失败后的普通全曲回退；不支持该能力的 resolver 直接返回 null。 */
+    suspend fun resolveNonAtmosFull(track: Track): Track? = null
 }
 
 /**
@@ -60,7 +64,9 @@ class PlaybackController(
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
-    /** 已经降级过的曲目（防止"错误→降级→再错误"死循环） */
+    /** 已经尝试过普通全曲回退的曲目（防止 Atmos → 普通全曲 → preview 循环） */
+    private val nonAtmosFallbackIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+    /** 已经降级到 preview 的曲目（防止错误→降级→再错误死循环） */
     private val degradedIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
     private companion object {
@@ -139,18 +145,29 @@ class PlaybackController(
         if (tracks.isEmpty()) return
         val c = controller ?: return
         // ⚠️ 攻击性检查（Beta14）：tracks 为空时 coerceIn(0, -1) 会抛异常
-        if (tracks.isEmpty()) return
         val index = startIndex.coerceIn(0, tracks.lastIndex)
         val target = tracks[index]
 
+        // 先把带完整元数据的占位队列挂上：迷你条立刻出现，不必等网络 lease。
+        // 此时不 prepare，空 uri 不会触发播放器错误；解析完成后再替换目标项。
+        val placeholders = tracks.mapIndexed { i, t ->
+            (if (i == index) t.copy(streamUrl = "") else t).toMediaItem()
+        }
+        c.setMediaItems(placeholders, index, 0L)
+
         val first = if (target.streamUrl.isNotBlank()) target
         else runCatching { resolver.resolve(target) }.getOrNull()
-        if (first == null || first.streamUrl.isBlank()) return
-
-        val items = tracks.mapIndexed { i, t ->
-            (if (i == index) first else t).toMediaItem()
+        if (first == null || first.streamUrl.isBlank()) {
+            // 全曲和 preview 都拿不到：撤掉占位项，避免留下一个永远不可播的当前项。
+            if (index in 0 until c.mediaItemCount) {
+                runCatching { c.removeMediaItem(index) }
+            }
+            return
         }
-        c.setMediaItems(items, index, 0L)
+
+        if (index in 0 until c.mediaItemCount) {
+            c.replaceMediaItem(index, first.toMediaItem())
+        }
         c.prepare()
         c.play()
 
@@ -273,10 +290,24 @@ class PlaybackController(
     private fun handlePlayerError() {
         val c = controller ?: return
         val track = runCatching { PlaybackStateHub.current.currentTrack }.getOrNull() ?: return
-        if (!degradedIds.add(track.id)) return
         scope.launch {
             runCatching {
-                val fallback = runCatching { resolver.resolveFallback(track) }.getOrNull() ?: return@launch
+                // 先给 Atmos 候选一次普通全曲机会；真正失败后才落试听。
+                if (AudioQuality.dolbyAtmosEnabled && nonAtmosFallbackIds.add(track.id)) {
+                    val full = runCatching { resolver.resolveNonAtmosFull(track) }.getOrNull()
+                    if (full?.streamUrl?.isNotBlank() == true) {
+                        val index = c.currentMediaItemIndex
+                        if (index in 0 until c.mediaItemCount) {
+                            YunoLog.d("Atmos", "Atmos candidate failed; retrying ordinary full track ${track.id}")
+                            c.replaceMediaItem(index, full.toMediaItem())
+                            c.prepare()
+                            c.play()
+                            return@runCatching
+                        }
+                    }
+                }
+                if (!degradedIds.add(track.id)) return@runCatching
+                val fallback = resolver.resolveFallback(track) ?: return@runCatching
                 val index = c.currentMediaItemIndex
                 if (index in 0 until c.mediaItemCount) {
                     c.replaceMediaItem(index, fallback.toMediaItem())

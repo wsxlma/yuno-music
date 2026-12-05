@@ -4,6 +4,7 @@ import com.xiaoliu.yuno.core.ui.transition.HeroBackdropImage
 import com.xiaoliu.yuno.core.ui.transition.reportCoverHeight
 import com.xiaoliu.yuno.core.ui.transition.LocalDetailClosing
 import com.xiaoliu.yuno.core.ui.transition.LocalDetailReveal
+import com.xiaoliu.yuno.core.ui.transition.LocalDetailBackdrop
 import com.xiaoliu.yuno.core.ui.transition.detailReveal
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.BlendMode
@@ -134,6 +135,8 @@ fun MixDetailScreen(
                 // 不再有单独的 180dp 模糊条（它的上边缘就是那条硬线）。
                 val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val detailMask = LocalDetailReveal.current
+                val detailClosing = LocalDetailClosing.current
+                val detailBackdrop = LocalDetailBackdrop.current
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val coverSize = maxWidth
                     // 3.0.9-r：封面按图片真实长宽比铺开，不再固定 1:1
@@ -159,11 +162,23 @@ fun MixDetailScreen(
                                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                                 .drawWithContent {
                                     drawContent()
+                                    val mask = detailMask().coerceIn(0f, 1f)
+                                    // 返回末段窗口已经缩到卡片大小，封面底部若还按详情页
+                                    // 的规则渐隐，就会把整页的模糊底/主题底透出来；落地后
+                                    // 主页卡片再补自己的黑色渐变，看起来像闪了一下。
+                                    // 这里让渐隐随 cover 进度一起收掉：窗口落到卡片时封面
+                                    // 是实心的，和源卡裁出来的那块图完全一致。
+                                    val bottomFade = if (detailClosing()) {
+                                        (1f - mask) *
+                                            (detailBackdrop() / 0.48f).coerceIn(0f, 1f)
+                                    } else {
+                                        1f - mask
+                                    }
                                     drawRect(
                                         brush = Brush.verticalGradient(
                                             0f to Color.Black,
                                             0.70f to Color.Black,
-                                            1f to Color.Black.copy(alpha = 1f - detailMask().coerceIn(0f, 1f))
+                                            1f to Color.Black.copy(alpha = bottomFade)
                                         ),
                                         blendMode = BlendMode.DstIn
                                     )
@@ -195,7 +210,7 @@ fun MixDetailScreen(
                         )
                         Row(
                             Modifier
-                                .detailReveal()
+                                .detailReveal(hideOnClosing = true)
                                 .statusBarsPadding()
                                 .fillMaxWidth()
                                 .padding(horizontal = 18.dp, vertical = 8.dp),

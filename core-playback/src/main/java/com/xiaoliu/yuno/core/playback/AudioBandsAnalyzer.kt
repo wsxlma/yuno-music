@@ -10,6 +10,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import com.xiaoliu.yuno.core.model.AudioBands
+import com.xiaoliu.yuno.core.network.YunoLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,7 +43,9 @@ object AudioBandsHub {
         private set
 
     fun setListenerActive(active: Boolean) {
+        if (listenerActive == active) return
         listenerActive = active
+        YunoLog.d("AudioBands", "listener active=$active")
         if (!active) _bands.value = AudioBands.Silent
     }
 

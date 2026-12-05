@@ -82,11 +82,14 @@ open class AppGraphCore(protected val app: Application) {
             }.getOrNull()
         )
 
+        // 音质偏好必须先读入内存，再连接 PlaybackService；服务创建 ExoPlayer 时
+        // 才能把 Atmos MIME 偏好交给 Media3 TrackSelector。
+        AudioQuality.init(app)
+        // Widevine DRM 入口必须先配置；MediaController.connect 可能立刻创建服务里的 ExoPlayer。
+        AppleWidevine.configure(authStore, devTokenProvider)
+
         // 连接 PlaybackService（MediaController；ExoPlayer 在服务里，这里只是遥控器）
         playbackController.connect()
-
-        // 音质偏好读入内存（ApplePlaybackApi 选 flavor 时用）
-        AudioQuality.init(app)
 
         // 歌词源偏好读入内存（LyricsRepository 按模式分派取词顺序）
         LyricsSourcePref.init(app)
@@ -94,11 +97,15 @@ open class AppGraphCore(protected val app: Application) {
         // 歌词特效偏好（简单/全屏两组，设置页与歌词页特效入口读取）
         FxPref.init(app)
 
+        // 歌词页背景风格（泼洒/流动）
+        com.xiaoliu.yuno.core.ui.component.BackgroundStylePref.init(app)
+
+        // 缓存偏好 + 缓存仓库（播放解析优先本地清单）
+        com.xiaoliu.yuno.core.network.CachePref.init(app)
+        com.xiaoliu.yuno.data.cache.SongCache.init(app, applePlaybackApi)
+
         // 歌词字体偏好读入内存（LyricsView/LandscapePlayer 渲染时取）
         LyricFont.init(app)
-
-        // Widevine DRM 凭据入口（全曲 cbcs 解密用；在服务创建播放器前配置好）
-        AppleWidevine.configure(authStore, devTokenProvider)
 
         appScope.launch {
             // 防御：DataStore 读取异常也绝不能卡死「已就绪」信号（否则 UI 永久黑屏）

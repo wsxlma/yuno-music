@@ -260,7 +260,13 @@ data class WordCell(
     val left: Float,
     val right: Float,
     /** 该字是否**跨越折行** —— 跨行时裁剪矩形无法定义，必须整字不裁剪画 */
-    val wraps: Boolean = false
+    val wraps: Boolean = false,
+    /**
+     * 该字所在行的基线（相对整行 textLayout 顶部）。
+     * 逐字画的时候用它把单字 layout 的基线钉回整行位置，
+     * 避免单字布局的行高/上沿和整行布局不一致导致第二行跳。
+     */
+    val baseline: Float = 0f
 ) {
     /** 安全宽度：只由该字在本行的可见宽度决定，不再因 wraps 直接归 0。
  * 行尾字（结束恰好落在下一行起点）也必须能左到右推光。
@@ -331,6 +337,9 @@ fun LyricsView(
     }
     val dragged by listState.interactionSource.collectIsDraggedAsState()
     val motion = remember { LineMotionState() }
+    // 等待球行 ↔ 歌词行不是换句，不能套“先补偏移再回弹”的换句弹簧，
+    // 否则开唱第一句会出现向下拉一下、再向上闪一下。
+    val previousTargetRow = remember { intArrayOf(-1) }
 
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
@@ -356,10 +365,22 @@ fun LyricsView(
                 return@LaunchedEffect
             }
             if (dragged) return@LaunchedEffect
+            val previousWasDots = rows.getOrNull(previousTargetRow[0]) is LyricRow.Dots
+            val targetIsDots = rows.getOrNull(targetRow) is LyricRow.Dots
+            previousTargetRow[0] = targetRow
+            // 等待球行收完时，第一行会随着行高归零自然回到锚点；
+            // 这里再 scrollToItem 会把它往上拽一下，形成开唱瞬间的闪烁。
+            if (previousWasDots && !targetIsDots) {
+                motion.clear()
+                return@LaunchedEffect
+            }
             val info = listState.layoutInfo
             val viewport = info.viewportSize.height
             val before = info.visibleItemsInfo.firstOrNull { it.index == targetRow }?.offset
-            val springy = before != null && before != 0 && viewport > 0 && abs(before) <= viewport
+            // 进入等待球（targetIsDots）同样走弹簧补偿：上一句被自然推上去，
+            // 而不是瞬时闪一行。离开等待球仍由行高归零自然回落。
+            val springy = !previousWasDots &&
+                before != null && before != 0 && viewport > 0 && abs(before) <= viewport
             val kick = if (springy) LineMotionState.Kick(before!!.toFloat(), targetRow) else null
             // 先挂上位移再滚动：同一帧生效，不会闪一下新位置
             kick?.let { motion.add(it) }
@@ -756,7 +777,6 @@ private fun KaraokeLine(
             val pos = positionMs.value
             val lit = SpreadLight.litAlpha(isLit, focus)
             val risePx = CHAR_RISE_EM * LyricFontSize.toPx()
-            val litWhite = Color.White.copy(alpha = lit)
             val dimNow = Color.White.copy(alpha = SpreadLight.dimAlpha(focus))
 
             for (i in chars.indices) {
@@ -768,10 +788,14 @@ private fun KaraokeLine(
                 // 3.0.7-r 逐字浮起：唱到的字随自己的进度上移 CHAR_RISE_EM 个字号（只位移不放大）；
                 //   整句乘 lineZoom：本句还在播 = 1，成过去时 → 0 随滚动落回。
                 val rise = risePx * SpreadLight.growAt(pos, c.startMs, c.endMs) * lineZoom
-                val at = Offset(cell.left, cell.top - rise)
-
-                // 暗底子（未唱 / 正在唱的未揭示部分）
-                val dim = dimNow
+                // 底字和亮字都画在同一个 at 上。3.5.5 曾把底字改成整行一次性绘制，
+                // 唱到的字上浮后底字留在原地 → 白字下面多出一层灰影（重影）。
+                // 这里恢复逐字底字，但用 cell.baseline 把单字布局的基线钉回整行，
+                // 折行句的第二行仍不会因为单字行高不同而上移。
+                val at = Offset(
+                    cell.left,
+                    cell.baseline - layout.firstBaseline - rise
+                )
 
                 // 字放大（3.0.2-r）：与亮度解耦，按 SpreadLight.growAt 平滑长大。
                 //   短字也至少用 GROW_MIN_MS，唱完继续长完再锁定（「花开不谢」）；
@@ -779,12 +803,13 @@ private fun KaraokeLine(
                 // 放大改成上浮（逐字大小不一致的根源），这里固定 1
                 val scale = 1f
 
-                // 光晕层改走 WebView（方法 B），Canvas 只画底子 + 揭示（drawChar）
+                // 光晕层改走 WebView（方法 B）；底字已经整行画过，这里只叠揭示层。
                 drawChar(
                     this, layout, at, cell,
-                    if (p >= 1f) litWhite else dim,
+                    dimNow,
                     scale, p, scalePivotY = cell.bottom,
-                    litAlpha = lit
+                    litAlpha = lit,
+                    drawBase = true
                 )
             }
         }
@@ -816,15 +841,19 @@ fun drawChar(
     reveal: Float,
     scalePivotY: Float,
     /** 唱到部分的不透明度（竖屏：当前句恒 1，成过去时随行暗回去） */
-    litAlpha: Float = 1f
+    litAlpha: Float = 1f,
+    /** false 表示整行底字已经画过，这里只叠加揭示层。 */
+    drawBase: Boolean = true
 ) = with(scope) {
     val lit = Color.White.copy(alpha = litAlpha.coerceIn(0f, 1f))
     // 跨折行的字裁剪矩形无法定义（right < left）→ 一律不裁剪整字画
     val canClip = cell.safeWidth > 0f
 
     val body: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
-        // ① 底子：整字、不裁剪、永远在
-        drawText(textLayoutResult = layout, color = baseColor, topLeft = at)
+        // ① 底子：整字、不裁剪；调用方已经整行画过时跳过
+        if (drawBase) {
+            drawText(textLayoutResult = layout, color = baseColor, topLeft = at)
+        }
 
         // ② 揭示层：白色从左到右扫（只有正在唱的字才需要）
         //
@@ -916,7 +945,8 @@ fun buildCharCells(
             bottom = textLayout.getLineBottom(lineEnd).toFloat(),
             left = l,
             right = right,
-            wraps = wraps
+            wraps = wraps,
+            baseline = textLayout.getLineBaseline(lineStart).toFloat()
         )
     }
 }

@@ -48,10 +48,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xiaoliu.yuno.core.model.Album
 import com.xiaoliu.yuno.core.model.Track
+import com.xiaoliu.yuno.core.ui.component.BackgroundStyle
+import com.xiaoliu.yuno.core.ui.component.BackgroundStylePref
 import com.xiaoliu.yuno.core.ui.component.AlbumCard
 import com.xiaoliu.yuno.core.ui.component.ArtistRow
 import com.xiaoliu.yuno.core.ui.component.CollapsingHeader
 import com.xiaoliu.yuno.core.network.AudioQuality
+import com.xiaoliu.yuno.core.network.FxPref
 import com.xiaoliu.yuno.core.network.LyricsSourcePref
 import com.xiaoliu.yuno.core.ui.component.GlassChip
 import com.xiaoliu.yuno.core.ui.component.GlassIconButton
@@ -93,6 +96,8 @@ fun SearchScreen(
     var showSettings by remember { mutableStateOf(false) }
     var audioQuality by remember { mutableStateOf(AudioQuality.quality) }
     var dolbyAtmos by remember { mutableStateOf(AudioQuality.dolbyAtmosEnabled) }
+    var dioramaIntensity by remember { mutableStateOf(FxPref.dioramaIntensity) }
+    var backgroundStyle by remember { mutableStateOf(BackgroundStylePref.style) }
     var lyricsSourceMode by remember { mutableStateOf(LyricsSourcePref.mode) }
     var lyricFontPreset by remember { mutableStateOf(LyricFont.preset) }
     val ctx = LocalContext.current
@@ -190,6 +195,16 @@ fun SearchScreen(
             onToggleDolbyAtmos = { on ->
                 dolbyAtmos = on
                 AudioQuality.setDolbyAtmos(on)
+            },
+            dioramaIntensity = dioramaIntensity,
+            onSelectDioramaIntensity = { intensity ->
+                dioramaIntensity = intensity
+                FxPref.setDioramaIntensity(intensity)
+            },
+            backgroundStyle = backgroundStyle,
+            onSelectBackgroundStyle = { style ->
+                backgroundStyle = style
+                BackgroundStylePref.setStyle(style)
             },
             lyricsSourceMode = lyricsSourceMode,
             onSelectLyricsSource = { m ->

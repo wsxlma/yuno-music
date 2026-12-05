@@ -10,11 +10,16 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Timeline
 import androidx.media3.common.Player
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import com.xiaoliu.yuno.core.network.AudioQuality
+import com.xiaoliu.yuno.core.network.YunoLog
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.xiaoliu.yuno.core.model.PlaybackClock
@@ -52,7 +57,22 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
+        val trackSelector = DefaultTrackSelector(this).apply {
+            if (AudioQuality.dolbyAtmosEnabled) {
+                setParameters(
+                    buildUponParameters()
+                        .setPreferredAudioMimeTypes(
+                            MimeTypes.AUDIO_E_AC3_JOC,
+                            MimeTypes.AUDIO_AC4,
+                            MimeTypes.AUDIO_E_AC3
+                        )
+                        .build()
+                )
+            }
+        }
+
         player = ExoPlayer.Builder(this)
+            .setTrackSelector(trackSelector)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -122,7 +142,10 @@ class PlaybackService : MediaSessionService() {
         )
         val base = OkHttpDataSource.Factory(Http.client)
             .setDefaultRequestProperties(defaultHeaders)
-        return DataSource.Factory { StreamRewriterDataSource(base.createDataSource()) }
+        // DefaultDataSource 提供 file:// 支持：已缓存歌曲播放的是本地清单，
+        // 重写层照常把本地清单里的 data: key 重写成 Widevine。
+        val default = androidx.media3.datasource.DefaultDataSource.Factory(this, base)
+        return DataSource.Factory { StreamRewriterDataSource(default.createDataSource()) }
     }
 
     // ---------------- 状态上报 ----------------
@@ -140,6 +163,24 @@ class PlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) = pushFullState()
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) = pushFullState()
+
+        override fun onTracksChanged(tracks: Tracks) {
+            tracks.groups.forEach { group ->
+                for (index in 0 until group.length) {
+                    if (!group.isTrackSelected(index) || !group.isTrackSupported(index)) continue
+                    val format = group.getTrackFormat(index)
+                    if (format.sampleMimeType?.startsWith("audio/") == true) {
+                        YunoLog.d(
+                            "Atmos",
+                            "selected audio mime=${format.sampleMimeType} codecs=${format.codecs} " +
+                                "channels=${format.channelCount} sampleRate=${format.sampleRate} " +
+                                "roleFlags=${format.roleFlags}"
+                        )
+                    }
+                }
+            }
+            pushFullState()
+        }
 
         override fun onPlaybackStateChanged(playbackState: Int) = pushFullState()
 
@@ -170,8 +211,14 @@ class PlaybackService : MediaSessionService() {
                 emptyList()
             }
             val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+            // currentMediaItem 在 set/replaceMediaItem 的时间轴过渡里可能短暂为 null；
+            // 用当前索引回读，避免把已经存在的曲目误报成“没有当前曲”，
+            // 导致迷你控制栏先出现又消失。
+            val currentItem = player.currentMediaItem ?: runCatching {
+                player.getMediaItemAt(player.currentMediaItemIndex)
+            }.getOrNull()
             PlaybackState(
-                currentTrack = player.currentMediaItem?.toTrack(),
+                currentTrack = currentItem?.toTrack(),
                 positionMs = player.currentPosition.coerceAtLeast(0L),
                 durationMs = duration,
                 isPlaying = player.isPlaying,

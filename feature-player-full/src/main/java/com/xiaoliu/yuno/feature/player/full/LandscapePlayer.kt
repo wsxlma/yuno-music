@@ -91,7 +91,9 @@ import kotlin.math.roundToInt
 fun LandscapePlayerOverlay(
     vm: PlayerViewModel,
     onExit: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** true：菜单手动进入，强制横屏；false：设备旋转自动进入，不锁方向。 */
+    manageWindow: Boolean = true
 ) {
     val track by vm.trackFlow.collectAsStateWithLifecycle(initialValue = null)
     val isPlaying by vm.isPlayingFlow.collectAsStateWithLifecycle(initialValue = false)
@@ -103,21 +105,23 @@ fun LandscapePlayerOverlay(
     val clockState = vm.clockFlow.collectAsStateWithLifecycle(initialValue = PlaybackClock())
     val positionState = rememberFramePosition(clockState)
 
-    // 进入时强制横屏，退出恢复竖屏；同时锁屏（真机需求：全屏歌词页不能自动熄屏）
+    // 菜单手动进入时强制横屏；设备旋转自动进入时不能锁方向，否则转不回竖屏。
     val context = LocalContext.current
-    DisposableEffect(Unit) {
-        val activity = context as? Activity
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        activity?.run {
-            runCatching {
-                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            }
-        }
-        onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    if (manageWindow) {
+        DisposableEffect(Unit) {
+            val activity = context as? Activity
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             activity?.run {
                 runCatching {
-                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+            onDispose {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                activity?.run {
+                    runCatching {
+                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
                 }
             }
         }

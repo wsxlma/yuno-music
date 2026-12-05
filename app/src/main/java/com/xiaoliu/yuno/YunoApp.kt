@@ -1,6 +1,7 @@
 package com.xiaoliu.yuno
 
 import android.app.Application
+import com.xiaoliu.yuno.core.network.YunoLog
 import com.xiaoliu.yuno.di.AppGraph
 
 class YunoApp : Application() {
@@ -12,7 +13,19 @@ class YunoApp : Application() {
         super.onCreate()
         graph = AppGraph(this)
         graph.start()
+        reportLastCrashToLog()
         installCrashRecorder()
+    }
+
+    /** 上次崩溃的 crash.txt 内容并入运行日志，手机端导出日志即可取证（不用 USB）。 */
+    private fun reportLastCrashToLog() {
+        runCatching {
+            val f = java.io.File(filesDir, "crash.txt")
+            if (f.exists()) {
+                YunoLog.e("Crash", "上次崩溃堆栈:\n${f.readText()}")
+                f.delete()
+            }
+        }
     }
 
     /**

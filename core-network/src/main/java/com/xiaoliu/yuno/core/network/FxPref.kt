@@ -43,11 +43,28 @@ object FxPref {
 
     const val DEFAULT_FULLSCREEN_MODE = "classic"
 
+    /** 镜台音频反应档位。标准档严格跟随 Folia 默认 tuning。 */
+    enum class DioramaIntensity(val id: String, val label: String) {
+        HIGH("high", "最高"),
+        STANDARD("standard", "标准"),
+        QUIET("quiet", "安静");
+
+        companion object {
+            val DEFAULT = STANDARD
+            fun fromId(id: String?): DioramaIntensity = entries.firstOrNull { it.id == id } ?: DEFAULT
+        }
+    }
+
     private const val PREFS_NAME = "yuno_settings"
     private const val KEY_FULLSCREEN_MODE = "fx_fullscreen_mode"
+    private const val KEY_DIORAMA_INTENSITY = "fx_diorama_intensity"
 
     /** 当前选中的全屏特效模式 id（进入特效页时用） */
     @Volatile var fullscreenMode: String = DEFAULT_FULLSCREEN_MODE
+        private set
+
+    /** 镜台音频反应档位；只影响 diorama，不改变其它特效。 */
+    @Volatile var dioramaIntensity: DioramaIntensity = DioramaIntensity.DEFAULT
         private set
 
     @Volatile
@@ -63,12 +80,18 @@ object FxPref {
             val saved = p.getString(KEY_FULLSCREEN_MODE, DEFAULT_FULLSCREEN_MODE)
                 ?: DEFAULT_FULLSCREEN_MODE
             fullscreenMode = if (FULLSCREEN_MODES.any { it.id == saved }) saved else DEFAULT_FULLSCREEN_MODE
+            dioramaIntensity = DioramaIntensity.fromId(p.getString(KEY_DIORAMA_INTENSITY, null))
         }
     }
 
     fun setFullscreenMode(modeId: String) {
         fullscreenMode = modeId
         prefs?.edit()?.putString(KEY_FULLSCREEN_MODE, modeId)?.apply()
+    }
+
+    fun setDioramaIntensity(intensity: DioramaIntensity) {
+        dioramaIntensity = intensity
+        prefs?.edit()?.putString(KEY_DIORAMA_INTENSITY, intensity.id)?.apply()
     }
 
 }

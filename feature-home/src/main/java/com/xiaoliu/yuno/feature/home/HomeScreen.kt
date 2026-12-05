@@ -42,6 +42,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -157,10 +158,10 @@ fun HomeScreen(
         mixClosing = true
         mixScope.launch {
             launch { mixBack.animateTo(0f, tween(MIX_CLOSE_MS, easing = MixEmphasized)) }
-            hero.animateTo(0f, tween(MIX_CLOSE_MS, easing = MixEmphasized)) {
-                handoff?.reveal = ((0.12f - value) / 0.12f).coerceIn(0f, 1f)
-            }
-            // p=0：飞行层已经缩回卡片矩形且完全透明，同一帧放源卡，避免闪一下。
+            // 源卡在飞行层落地前始终隐藏；最后一帧才交接，避免最近七天
+            // 的三圆/七圆构图在收回末段发生交叉淡入而产生突变。
+            hero.animateTo(0f, tween(MIX_CLOSE_MS, easing = MixEmphasized))
+            handoff?.reveal = 1f
             handoff?.hiddenKey = null
             handoff?.reveal = 0f
             openedKind = null
@@ -305,6 +306,28 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxSize()
             )
         }
+        // 返回末段把源卡的渐变和文字提前叠回飞行窗口。
+        // 详情页的封面本身已经和卡面是同一张图、同一个裁法，缺的只是卡片的
+        // 底部渐变 + 标题；如果等飞行层落地后才把整张卡显示出来，就会先看到
+        // 详情页的模糊底，再突然出现卡片的黑色渐变，观感闪一下。
+        // 这里在 hero 最后 22% 内把卡面浮层平滑压回原位，落地时和真卡完全重合。
+        sourceRect?.let { rect ->
+            Box(
+                Modifier
+                    .offset { androidx.compose.ui.unit.IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
+                    .width(with(density) { rect.width.toDp() })
+                    .height(with(density) { rect.height.toDp() })
+                    .clip(RoundedCornerShape(24.dp))
+                    .graphicsLayer {
+                        val v = if (mixClosing) {
+                            ((0.22f - hero.value) / 0.22f).coerceIn(0f, 1f)
+                        } else 0f
+                        alpha = v * v * (3f - 2f * v)
+                    }
+            ) {
+                MixCardChrome(mix)
+            }
+        }
     }
     }
 }
@@ -368,38 +391,44 @@ private fun MixCard(mix: HomeMix, onMixClick: (HomeMix, Rect) -> Unit) {
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.45f to Color.Black.copy(alpha = 0.15f),
-                        1f to Color.Black.copy(alpha = 0.82f)
-                    )
+        MixCardChrome(mix)
+    }
+}
+
+/** 卡面渐变 + 标题。返回末段会把它独立叠到飞行窗口上，所以单独抽出来。 */
+@Composable
+private fun BoxScope.MixCardChrome(mix: HomeMix) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.45f to Color.Black.copy(alpha = 0.15f),
+                    1f to Color.Black.copy(alpha = 0.82f)
                 )
+            )
+    )
+    Column(
+        Modifier
+            .align(Alignment.BottomStart)
+            .padding(horizontal = 16.dp, vertical = 16.dp)
+    ) {
+        Text(
+            text = mix.title,
+            color = Color.White.copy(alpha = 0.86f),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium
         )
-        Column(
-            Modifier
-                .align(Alignment.BottomStart)
-                .padding(horizontal = 16.dp, vertical = 16.dp)
-        ) {
-            Text(
-                text = mix.title,
-                color = Color.White.copy(alpha = 0.86f),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = mix.subtitle,
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = mix.subtitle,
+            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

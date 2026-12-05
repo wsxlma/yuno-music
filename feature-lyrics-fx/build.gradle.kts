@@ -28,6 +28,7 @@ android {
 dependencies {
     api(project(":core-model"))
     api(project(":core-ui"))
+    implementation(project(":core-network"))
     api(project(":feature-lyrics-render"))
 
     // Ksoup：路线 B 的 Kotlin 侧 HTML 解析（fx_glow.html 的 DOM 树）

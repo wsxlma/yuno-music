@@ -27,6 +27,13 @@ class AppleLyricsApi(
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
+    /** 仅简体中文设备显式请求简体，其余地区不带参数，保持服务端默认。 */
+    private fun lyricsLanguage(): String? {
+        val locale = java.util.Locale.getDefault()
+        if (locale.language != "zh") return null
+        return if (locale.country in setOf("TW", "HK", "MO")) "zh-Hant" else "zh-Hans"
+    }
+
     /** 抓 TTML：先逐字端点，再行级端点；都没有 → null（上层去 LRCLIB 兜底） */
     suspend fun fetchTtml(songId: String): String? {
         fetch(songId, "syllable-lyrics")?.let { return it }
@@ -36,11 +43,18 @@ class AppleLyricsApi(
     private suspend fun fetch(songId: String, endpoint: String): String? = runCatching {
         val devToken = tokenProvider.developerToken() ?: return@runCatching null
         val storefront = auth.cached.storefront.ifBlank { "us" }
-        val url = "https://amp-api.music.apple.com/v1/catalog/$storefront/songs/$songId/$endpoint"
+        // 设备是简体中文就显式请求简体歌词；Apple 官方 App 同账号显示简体，
+        // 之前不带 l / Accept-Language，服务端按默认地区返回，偶发繁体。
+        val lang = lyricsLanguage()
+        val url = buildString {
+            append("https://amp-api.music.apple.com/v1/catalog/$storefront/songs/$songId/$endpoint")
+            if (lang != null) append("?l=$lang")
+        }
 
         val headers = mutableMapOf(
             "Authorization" to "Bearer $devToken",
-            "Origin" to "https://music.apple.com"
+            "Origin" to "https://music.apple.com",
+            "Accept-Language" to (if (lang != null) "$lang,zh;q=0.9" else "en-US,en;q=0.9")
         )
         auth.cached.mediaUserToken.takeIf { it.isNotBlank() }?.let {
             headers["Media-User-Token"] = it

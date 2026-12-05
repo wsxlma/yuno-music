@@ -19,12 +19,14 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import android.app.Activity
+import android.content.res.Configuration
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.Canvas
@@ -76,11 +78,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +101,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
@@ -103,12 +109,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.xiaoliu.yuno.core.model.LyricsTimeline
@@ -117,6 +126,8 @@ import com.xiaoliu.yuno.core.network.FxPref
 import com.xiaoliu.yuno.core.model.RepeatMode
 import com.xiaoliu.yuno.core.model.Track
 import com.xiaoliu.yuno.core.ui.component.AlbumBlurBackground
+import com.xiaoliu.yuno.core.ui.component.BackgroundStyle
+import com.xiaoliu.yuno.core.ui.component.BackgroundStylePref
 import com.xiaoliu.yuno.core.ui.component.ArtworkPalette
 import com.xiaoliu.yuno.core.ui.component.GlassIconButton
 import com.xiaoliu.yuno.core.ui.component.TrackRow
@@ -124,6 +135,7 @@ import com.xiaoliu.yuno.core.ui.component.boostSaturation
 import com.xiaoliu.yuno.core.ui.component.rememberArtworkPalette
 import com.xiaoliu.yuno.core.ui.component.rememberLiquidGlassStyle
 import com.xiaoliu.yuno.core.ui.theme.YunoAccent
+import com.xiaoliu.yuno.core.ui.transition.ArtworkMorph
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeProgressive
@@ -134,6 +146,7 @@ import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import android.os.SystemClock
 import kotlin.math.PI
 import kotlin.math.abs
@@ -192,13 +205,39 @@ fun FullPlayerScreen(
         }
     }
 
-    // 播放页两种模式：歌词（默认）/ 无歌词大封面（真机要求）；队列面板开关
+    // 播放页两种模式：歌词（默认）/ 无歌词大封面；两者共用同一张封面飞行层。
     var showLyrics by remember { mutableStateOf(true) }
+    val artworkMorph = remember { Animatable(0f) }
+    var artworkMorphRunning by remember { mutableStateOf(false) }
+    var smallArtworkBounds by remember { mutableStateOf<Rect?>(null) }
+    var largeArtworkBounds by remember { mutableStateOf<Rect?>(null) }
     var showQueue by remember { mutableStateOf(false) }
     // 横屏全屏播放（三个点菜单进入）
     var showFullscreen by remember { mutableStateOf(false) }
     // 横屏全屏特效页（三个点菜单 → 全屏特效 → 15 个模式之一）
     var fullscreenFxMode by remember { mutableStateOf<String?>(null) }
+    // 设备物理旋转到横屏时直接进入横屏播放布局；不能走“手动全屏”的强制方向锁，
+    // 否则转回竖屏会被锁在横屏里。
+    val configuration = LocalConfiguration.current
+    if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+        !showFullscreen && fullscreenFxMode == null
+    ) {
+        BackHandler { onClose() }
+        DisposableEffect(Unit) {
+            val activity = view.context as? Activity
+            activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            onDispose {
+                activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        LandscapePlayerOverlay(
+            vm = vm,
+            onExit = onClose,
+            modifier = Modifier.fillMaxSize(),
+            manageWindow = false
+        )
+        return
+    }
     // 控制栏（进度条 + 控制板）自动渐隐：真机需求 —— 1.75s 无操作就淡出，
     // 一碰屏幕立刻回来；翻歌词 / 点选歌词期间不算"无操作"，保持可见。
     var controlsVisible by remember { mutableStateOf(true) }
@@ -212,16 +251,31 @@ fun FullPlayerScreen(
         mutableStateOf(GlowCellsHolder())
     }
 
-    // 进入时记录状态栏真实高度：隐藏后系统 insets 归零，标题栏用记录值钉回原位
+    // 进入时记录状态栏真实高度：隐藏后系统 insets 归零，标题栏用记录值钉回原位。
+    // 不能读 getInsets：从全屏页退出时可能正好处于“状态栏已隐藏”的窗口状态，
+    // 读回来是 0，歌名/封面就会顶到屏幕最上面。IgnoringVisibility 才能在
+    // 沉浸式窗口里拿到真实状态栏高度。
     val statusBarTopPx = remember {
-        ViewCompat.getRootWindowInsets(view)
-            ?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+        val insets = ViewCompat.getRootWindowInsets(view)
+        runCatching {
+            insets?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())?.top
+        }.getOrNull()
+            ?: insets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top
+            ?: 0
     }
     val statusBarTopDp = with(LocalDensity.current) { statusBarTopPx.toDp() }
     LaunchedEffect(statusBarTopPx) { onStatusBarTopPx(statusBarTopPx) }
     val lyrics by vm.lyrics.collectAsStateWithLifecycle()
     val lyricsLoading by vm.lyricsLoading.collectAsStateWithLifecycle()
+    val backgroundPlaying by vm.isPlayingFlow.collectAsStateWithLifecycle(initialValue = false)
     val palette = rememberArtworkPalette(track?.artworkUrl)
+    // 背景风格（泼洒/流动）：设置页切换后拉取最新值
+    var backgroundStyle by remember {
+        mutableStateOf(BackgroundStylePref.style)
+    }
+    LaunchedEffect(Unit) {
+        snapshotFlow { BackgroundStylePref.style }.collect { backgroundStyle = it }
+    }
     val timeline = remember(lyrics) { lyrics?.let { LyricsTimeline(it.lines) } }
 
     // 顶层不读位置；逐帧位置只在歌词/进度条的绘制回调里订阅。
@@ -229,6 +283,7 @@ fun FullPlayerScreen(
     val positionState = rememberFramePosition(clockState)
 
     val hazeState = rememberHazeState()
+    val artworkScope = rememberCoroutineScope()
 
     // 歌词聚焦（长按触发）：动画进度提升到这一层 —— 歌词列表的"动态缩小"与
     // 聚焦特效共用同一进度源，保证完全同步
@@ -255,6 +310,17 @@ fun FullPlayerScreen(
             )
             overlayRequest = null
         }
+    }
+
+    suspend fun toggleArtworkMode() {
+        val toArtwork = showLyrics
+        val target = if (toArtwork) 1f else 0f
+        // 时序对称：切向大图页 → 歌词在封面起飞前退场；切回歌词页 → 歌词落地后才出现。
+        if (toArtwork) showLyrics = false
+        artworkMorphRunning = true
+        artworkMorph.animateTo(target, tween(420, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
+        if (!toArtwork) showLyrics = true
+        artworkMorphRunning = false
     }
 
     // 系统返回：全屏特效/全屏播放先退出 → 聚焦态退出聚焦 → 收起播放页
@@ -316,13 +382,11 @@ fun FullPlayerScreen(
         modifier
             .fillMaxSize()
             .graphicsLayer {
-                // 共享封面负责形变；页面本体在开合前 35% 内快速淡入，之后保持不透明，
-                // 避免半透明时透出后面的迷你条和墙。
+                // 页面矩形的上沿必须始终贴住 PlayerSheetWindow 的裁剪窗顶边。
+                // 旧版在 heroProgress>0 时缩到 0.98 并下移 24dp，窗口顶边已经出现，
+                // 页面自己的上沿却在下面，拖动中看到的是一条直边，像圆角被裁掉；
+                // 越往上拉位移越小，圆角才逐渐露出来。这里只保留淡入，不再缩放/下移。
                 alpha = ((1f - heroProgress()) / 0.65f).coerceIn(0f, 1f)
-                val s = 1f - 0.02f * heroProgress()
-                scaleX = s
-                scaleY = s
-                translationY = heroProgress() * 24.dp.toPx()
             }
             // 真机 Beta10：**核心是误触，不是方向**。
             //   用户反馈：左右滑唤出控制台不会误触，但换任何手势都可能
@@ -381,19 +445,24 @@ fun FullPlayerScreen(
                 artworkUrl = track?.artworkUrl,
                 palette = palette,
                 modifier = Modifier.fillMaxSize(),
-                // 控制栏淡出（1.75s 无操作）= 屏幕没有别的动态 → 颜料流动也停，
-                // 省电的同时界面"安静下来"（渐隐是 420ms 动画，观感自然衔接）
-                animated = showLyrics && controlsVisible
+                style = backgroundStyle,
+                // 播放中持续流动：缓存位图的 transform 成本很低，不再按控制栏可见性停。
+                // 暂停且控件已淡出时冻结，避免静止画面还在空转。
+                animated = showLyrics && (backgroundPlaying || controlsVisible)
             )
 
-            // 主体：歌词全屏 / 无歌词大封面（两种模式切换）
+            // 主体：歌词全屏 / 无歌词大封面（两种模式切换）。大封面布局始终保留
+            // 一个透明测量节点，第一次从歌词页切换时也能拿到目标 Rect。
             Box(Modifier.fillMaxSize()) {
-                if (!showLyrics) {
-                    ArtworkModeContent(
-                        track = track,
-                        onBackToLyrics = { showLyrics = true }
-                    )
-                } else if (timeline != null && timeline.size > 0) {
+                ArtworkModeContent(
+                    track = track,
+                    onBackToLyrics = { artworkScope.launch { toggleArtworkMode() } },
+                    onBounds = { largeArtworkBounds = it },
+                    morphing = artworkMorphRunning,
+                    visible = !showLyrics && !artworkMorphRunning
+                )
+                if (showLyrics) {
+                    if (timeline != null && timeline.size > 0) {
                     LyricsView(
                         timeline = timeline,
                         positionMs = positionState,
@@ -419,6 +488,7 @@ fun FullPlayerScreen(
                     )
                 } else {
                     LyricsEmptyState(loading = lyricsLoading)
+                }
                 }
             }
         }
@@ -448,10 +518,11 @@ fun FullPlayerScreen(
                     hazeState = hazeState,
                     // 3.3.9-r：共享头接管期间（含整个拖动过程）顶栏封面/歌名完全隐藏，
                     //   只在 p=0（完全展开）那一帧出现，避免中途换一份。
-                    contentAlpha = { if (heroProgress() <= 0.001f) 1f else 0f },
+                    contentAlpha = { if (artworkMorphRunning) 0f else if (heroProgress() <= 0.001f) 1f else 0f },
                     onFavBounds = { favBtnRect = it },
                     onMoreBounds = { moreBtnRect = it },
-                    onArtworkClick = { showLyrics = !showLyrics },
+                    onArtworkBounds = { smallArtworkBounds = it },
+                    onArtworkClick = { artworkScope.launch { toggleArtworkMode() } },
                     onEnterFullscreen = { showFullscreen = true },
                     onEnterFullscreenFx = { mode ->
                         FxPref.setFullscreenMode(mode)
@@ -465,10 +536,16 @@ fun FullPlayerScreen(
         //     真机调整：毛玻璃延伸到屏幕最底（不留缝）、左右收窄 20dp
         //     （与顶栏封面左缘对齐）、上边再抬高一点
         // 渐隐（真机）：歌词模式 1.75s 淡出；大图模式不要玻璃板、控件常驻
-        val controlsAlpha by animateFloatAsState(
+        val controlsAlphaState = animateFloatAsState(
             targetValue = if (showLyrics && !controlsVisible) 0f else 1f,
             animationSpec = tween(420)
         )
+        val controlsAlpha by controlsAlphaState
+        // 420ms 淡出结束后才拆玻璃/帧循环，观感和原来的 alpha 渐隐完全一致；
+        // 但隐藏期间不再有看不见的 Haze 采样、液态玻璃和胶囊帧循环在跑。
+        val controlsPresent by remember {
+            derivedStateOf { controlsAlphaState.value > 0.01f }
+        }
         // 空闲计时：只要还有操作，就把淡出倒计时重新拨一遍（1.75s）；
         // 歌词正在翻动 / 队列面板开着 / 正在长按聚焦 → 不淡出
         LaunchedEffect(interactionTick, showQueue, focusRequest, showLyrics) {
@@ -489,7 +566,7 @@ fun FullPlayerScreen(
                 }
                 // 大图模式：整块液态玻璃底板都不出现，控件直接放在流动背景上
                 .then(
-                    if (showLyrics) Modifier.hazeBlur(
+                    if (showLyrics && controlsPresent) Modifier.hazeBlur(
                         input = HazeInput.Backdrop(hazeState),
                         style = bottomGlass
                     ) else Modifier
@@ -511,16 +588,48 @@ fun FullPlayerScreen(
                         onEnterFullscreen = { showFullscreen = true }
                     )
                 }
-                ProgressCapsule(vm = vm, palette = palette, hazeState = hazeState)
+                ProgressCapsule(
+                    vm = vm,
+                    palette = palette,
+                    hazeState = hazeState,
+                    position = positionState,
+                    active = controlsPresent
+                )
                 ControlBar(
                     vm = vm,
                     hazeState = hazeState,
                     showLyrics = showLyrics,
-                    glass = showLyrics,
-                    onToggleLyrics = { showLyrics = !showLyrics },
+                    glass = showLyrics && controlsPresent,
+                    onToggleLyrics = { artworkScope.launch { toggleArtworkMode() } },
                     onOpenQueue = { showQueue = true }
                 )
             }
+        }
+
+        // 同一张封面在歌词页顶栏与大图页之间飞行，避免两份 AsyncImage 交叉淡入。
+        val artworkFrom = smallArtworkBounds
+        val artworkTo = largeArtworkBounds
+        val artworkTrack = track
+        if (artworkMorphRunning && artworkTrack?.artworkUrl != null && artworkFrom != null && artworkTo != null) {
+            val density = LocalDensity.current
+            val frame = ArtworkMorph.frame(
+                artworkFrom,
+                artworkTo,
+                with(density) { 10.dp.toPx() },
+                with(density) { 16.dp.toPx() },
+                artworkMorph.value
+            )
+            AsyncImage(
+                model = artworkTrack.artworkUrl,
+                contentDescription = null,
+                // 两端（顶栏小图/大图页）都是 Fit，飞行层保持一致，不替换素材裁切。
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .zIndex(20f)
+                    .offset { IntOffset(frame.rect.left.roundToInt(), frame.rect.top.roundToInt()) }
+                    .size(with(LocalDensity.current) { frame.rect.width.toDp() })
+                    .clip(RoundedCornerShape(with(LocalDensity.current) { frame.cornerPx.toDp() }))
+            )
         }
 
         // ——— 沉浸式浮动歌词（长按触发，第八轮重构）：
@@ -585,6 +694,7 @@ private fun PlayerTopBar(
     contentAlpha: () -> Float,
     onFavBounds: (Rect) -> Unit,
     onMoreBounds: (Rect) -> Unit,
+    onArtworkBounds: (Rect) -> Unit,
     onArtworkClick: () -> Unit,
     onEnterFullscreen: () -> Unit,
     onEnterFullscreenFx: (String) -> Unit
@@ -603,6 +713,7 @@ private fun PlayerTopBar(
             contentDescription = "切换封面模式",
             modifier = Modifier
                 .size(62.dp)
+                .onGloballyPositioned { onArtworkBounds(it.boundsInRoot()) }
                 .graphicsLayer { alpha = contentAlpha() }
                 .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onArtworkClick)
@@ -749,10 +860,12 @@ private fun ProgressCapsule(
     vm: PlayerViewModel,
     palette: ArtworkPalette,
     hazeState: HazeState,
+    /** 复用页面级逐帧位置，避免进度条自己再开一个 withFrameNanos 循环。 */
+    position: State<Long>,
+    /** 控件淡出到 0 后为 false：不再挂液态玻璃、不再跑波浪相位。 */
+    active: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val clockState = vm.clockFlow.collectAsStateWithLifecycle(initialValue = PlaybackClock())
-    val position = rememberFramePosition(clockState)
     val duration by vm.durationMsFlow.collectAsStateWithLifecycle(initialValue = 0L)
     val isPlaying by vm.isPlayingFlow.collectAsStateWithLifecycle(initialValue = false)
 
@@ -768,22 +881,29 @@ private fun ProgressCapsule(
         label = "waveScale"
     )
 
-    // 波浪相位（播放时流动）
-    val transition = rememberInfiniteTransition(label = "wave")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(durationMillis = 1600, easing = LinearEasing)),
-        label = "phase"
-    )
+    // 波浪相位只在控件真正可见且播放时流动。隐藏后不再创建无限动画，
+    // 避免 alpha=0 的胶囊继续每帧推相位。
+    val phase: State<Float> = if (active && isPlaying) {
+        val transition = rememberInfiniteTransition(label = "wave")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(tween(durationMillis = 1600, easing = LinearEasing)),
+            label = "phase"
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(46.dp)
-            .hazeGlass(
-                input = HazeInput.Backdrop(hazeState),
-                style = style
+            .then(
+                if (active) Modifier.hazeGlass(
+                    input = HazeInput.Backdrop(hazeState),
+                    style = style
+                ) else Modifier
             )
             .clip(capsule)
             .pointerInput(duration) {
@@ -818,6 +938,10 @@ private fun ProgressCapsule(
                 .height(26.dp)
                 .padding(horizontal = 20.dp)
         ) {
+            // 隐藏时连 position/phase 都不读，避免页面级逐帧位置把不可见的胶囊
+            // 一起标脏重画。
+            if (!active) return@Canvas
+            val phaseValue = phase.value
             val fraction = dragFraction
                 ?: if (duration > 0) (position.value.toFloat() / duration).coerceIn(0f, 1f) else 0f
             val cy = size.height / 2f
@@ -828,7 +952,7 @@ private fun ProgressCapsule(
             val twoPi = (2.0 * PI).toFloat()
 
             fun yAt(x: Float): Float =
-                cy + amplitude * sin(x / wavelength * twoPi + phase)
+                cy + amplitude * sin(x / wavelength * twoPi + phaseValue)
 
             fun wavePath(fromX: Float, toX: Float): Path {
                 val p = Path()
@@ -1080,6 +1204,17 @@ private fun QueueOverlay(
 ) {
     val queue by vm.queueFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val currentIndex by vm.queueIndexFlow.collectAsStateWithLifecycle(initialValue = 0)
+    // 队列允许同一首歌出现多次（插播最常触发）。LazyColumn 的 key 必须唯一，
+    // 只用 track.id 会在“同一首歌出现两次”时直接抛 duplicate-key 闪退；
+    // 这里按出现次数补后缀，同时保留单曲 key 的稳定性。
+    val rowKeys = remember(queue) {
+        val seen = mutableMapOf<String, Int>()
+        queue.map { track ->
+            val occurrence = seen[track.id] ?: 0
+            seen[track.id] = occurrence + 1
+            "${track.id}#$occurrence"
+        }
+    }
 
     Box(
         modifier
@@ -1122,8 +1257,10 @@ private fun QueueOverlay(
             var rowHeightPx by remember { mutableFloatStateOf(0f) }
 
             LazyColumn(Modifier.fillMaxSize()) {
-                // key 只跟曲目走（不能掺 index，否则拖动重排时会错位重建）
-                itemsIndexed(queue, key = { _, t -> t.id }) { index, track ->
+                // key 优先跟曲目走；同一曲目重复出现时用出现序号区分，避免 duplicate key 闪退。
+                itemsIndexed(queue, key = { index, _ ->
+                    rowKeys.getOrElse(index) { "q:$index" }
+                }) { index, track ->
                     val isDragging = index == draggingIndex
                     Row(
                         Modifier
@@ -1214,13 +1351,17 @@ private fun QueueOverlay(
 @Composable
 private fun ArtworkModeContent(
     track: Track?,
-    onBackToLyrics: () -> Unit
+    onBackToLyrics: () -> Unit,
+    onBounds: (Rect) -> Unit,
+    morphing: Boolean,
+    visible: Boolean
 ) {
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = 24.dp)
+            .graphicsLayer { alpha = if (visible) 1f else 0f },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // 真机：图片再大一点、整体往上
@@ -1231,6 +1372,8 @@ private fun ArtworkModeContent(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
                 .aspectRatio(1f)
+                .onGloballyPositioned { onBounds(it.boundsInRoot()) }
+                .graphicsLayer { alpha = if (morphing) 0f else 1f }
                 .shadow(
                     elevation = 26.dp,
                     shape = RoundedCornerShape(16.dp),
@@ -1239,7 +1382,7 @@ private fun ArtworkModeContent(
                     spotColor = Color.Black.copy(alpha = 0.55f)
                 )
                 .clip(RoundedCornerShape(16.dp))
-                .clickable(onClick = onBackToLyrics)
+                .clickable(enabled = visible && !morphing, onClick = onBackToLyrics)
         )
         // 下方留白给「信息行 + 波浪进度条 + 控件」，让大图明显偏上
         Spacer(Modifier.weight(1.65f))

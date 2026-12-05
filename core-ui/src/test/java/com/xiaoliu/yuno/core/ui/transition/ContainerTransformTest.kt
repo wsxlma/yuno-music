@@ -46,4 +46,13 @@ class ContainerTransformTest {
         assertEquals(24f, ContainerTransform.cornerAt(0.3f, 24f), 0.01f)
         assertEquals(24f, ContainerTransform.cornerAt(1f, 24f), 0.01f)
     }
+
+    @Test
+    fun closingRevealStaysUntilTheHandoffTail() {
+        val early = ContainerTransform.phases(0.6f, closing = true).reveal
+        val tail = ContainerTransform.phases(0.08f, closing = true).reveal
+        assertEquals(1f, early, 0.01f)
+        assertTrue(tail < early)
+        assertTrue(tail > 0f)
+    }
 }

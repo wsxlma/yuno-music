@@ -55,6 +55,8 @@ import coil3.compose.AsyncImage
 import com.xiaoliu.yuno.core.model.LyricsTimeline
 import com.xiaoliu.yuno.core.model.PlaybackClock
 import com.xiaoliu.yuno.core.model.Track
+import com.xiaoliu.yuno.core.network.FxPref
+import com.xiaoliu.yuno.core.network.YunoLog
 import com.xiaoliu.yuno.core.playback.AudioBandsHub
 import com.xiaoliu.yuno.core.ui.component.FlowingPaletteBackground
 import com.xiaoliu.yuno.core.ui.component.GlassIconButton
@@ -98,6 +100,11 @@ fun FxLandscapeOverlay(
     val palette = rememberArtworkPalette(track?.artworkUrl)
     val timeline = remember(lyrics) { lyrics?.let { LyricsTimeline(it.lines) } }
     val hazeState = rememberHazeState()
+
+    DisposableEffect(Unit) {
+        YunoLog.d("Fx", "WebView host entering; mode=$mode")
+        onDispose { YunoLog.d("Fx", "WebView host leaving; mode=$mode") }
+    }
 
     // ★ 亮封面保护（2026-10-28 2.6.5）：封面很亮时，Folia 背景跟着亮，
     //   白字和背景糊在一起看不清。按封面加权亮度把背景层压透（透出下面的深色底），
@@ -198,6 +205,7 @@ fun FxLandscapeOverlay(
             bandsFlow = AudioBandsHub.bands,
             bgScrim = bgScrim,
             bgInvert = bgInvert,
+            dioramaIntensity = FxPref.dioramaIntensity.id,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -215,8 +223,12 @@ fun FxLandscapeOverlay(
 
     // 特效页开着时才做音频频谱分析（没人看不算，省电）
     DisposableEffect(Unit) {
+        YunoLog.d("Fx", "overlay active; mode=$mode")
         AudioBandsHub.setListenerActive(true)
-        onDispose { AudioBandsHub.setListenerActive(false) }
+        onDispose {
+            AudioBandsHub.setListenerActive(false)
+            YunoLog.d("Fx", "overlay disposed; mode=$mode")
+        }
     }
 }
 
