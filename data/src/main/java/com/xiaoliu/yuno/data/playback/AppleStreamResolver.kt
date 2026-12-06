@@ -21,12 +21,7 @@ class AppleStreamResolver(
 
     override suspend fun resolve(track: Track): Track? {
         if (track.streamUrl.isNotBlank()) return track
-        // 已缓存且已解密：明文 WAV 优先，不需要任何授权（可真离线）
-        SongCache.localAudio(track.id)?.let { wav ->
-            YunoLog.d("Resolver", "local clear audio hit: ${track.title} (${track.id})")
-            return track.copy(streamUrl = android.net.Uri.fromFile(wav).toString())
-        }
-        // 已缓存（仍是加密分片）：本地清单优先，音频不再从 Apple 重复拉取（授权仍走 Widevine）
+        // 已缓存：本地清单优先，音频不再从 Apple 重复拉取（授权仍走 Widevine）
         SongCache.localManifest(track.id)?.let { manifest ->
             YunoLog.d("Resolver", "local cache hit: ${track.title} (${track.id})")
             return track.copy(streamUrl = android.net.Uri.fromFile(manifest).toString())
