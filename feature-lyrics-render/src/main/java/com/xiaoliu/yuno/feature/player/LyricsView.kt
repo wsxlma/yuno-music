@@ -238,16 +238,28 @@ data class LyricChar(
 fun expandChars(line: LyricLine): List<LyricChar> {
     val out = ArrayList<LyricChar>(line.words.sumOf { it.text.length })
     for (w in line.words) {
-        val chars = w.text.toList()
+        // ⚠️ 必须按**码点**拆，不能用 toList() 按 UTF-16 码元拆。
+        // 增补平面字符（emoji / CJK 扩展 B 等 > U+FFFF）会被拆成两个孤立代理项：
+        //   · 各自单独测量绘制 → 各画一个 U+FFFD 菱形（真机 3.8.6-r：「最??的事」两个豆腐块）
+        //   · 低位代理的字格取自整行布局的**簇中间偏移**，Skia 返回簇右边缘 = 下一个字的左边缘
+        //     → 菱形正好压在下一个汉字上（两层都是白，汉字只露边缘，看着像被盖住）
+        val chars = ArrayList<String>(w.text.length)
+        var i = 0
+        while (i < w.text.length) {
+            val cp = w.text.codePointAt(i)
+            val len = Character.charCount(cp)
+            chars += w.text.substring(i, i + len)
+            i += len
+        }
         val n = chars.size
         if (n == 0) continue
         // 每个字至少 1ms，避免 0 时长导致 progress 恒 1（整组瞬间点亮）
         val endMs = maxOf(w.endMs, w.startMs + n)
         val span = endMs - w.startMs
-        chars.forEachIndexed { i, ch ->
-            val s = w.startMs + span * i / n
-            val e = w.startMs + span * (i + 1) / n
-            out += LyricChar(ch.toString(), s, maxOf(e, s + 1))
+        chars.forEachIndexed { idx, text ->
+            val st = w.startMs + span * idx / n
+            val e = w.startMs + span * (idx + 1) / n
+            out += LyricChar(text, st, maxOf(e, st + 1))
         }
     }
     return out
