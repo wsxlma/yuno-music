@@ -8,11 +8,15 @@ import com.xiaoliu.yuno.core.network.YunoLog
 import com.xiaoliu.yuno.core.network.api.ApplePlaybackApi
 import com.xiaoliu.yuno.core.network.api.isWidevinePlayable
 import com.xiaoliu.yuno.core.network.api.keyLineOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -64,6 +68,30 @@ object SongCache {
 
     private val mutex = Mutex()
 
+    /**
+     * 下载必须活在应用级作用域里（3.8.6-r）。
+     * 之前 downloadAll 是被歌单页的 viewModelScope 调用的：页面一退出，ViewModel 销毁、
+     * 协程被取消，剩下的歌会被瞬间判失败——真机上就是「一退出歌单页就下载失败」。
+     */
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var downloading = false
+
+    /** 启动整张歌单缓存：不随任何页面生命周期取消；正在下的时候重复调用直接忽略。 */
+    fun startDownloadAll(tracks: List<Track>) {
+        if (!initialized || tracks.isEmpty()) return
+        if (downloading) return
+        downloading = true
+        appScope.launch {
+            try {
+                downloadAll(tracks)
+            } finally {
+                downloading = false
+            }
+        }
+    }
+
     private lateinit var root: File
     private lateinit var playbackApi: ApplePlaybackApi
 
@@ -100,7 +128,14 @@ object SongCache {
         _progress.value = Progress(0, tracks.size, "")
         var failed = 0
         tracks.forEachIndexed { index, track ->
-            val ok = runCatching { download(track) }.getOrDefault(false)
+            // 取消不能算失败：被取消就整轮停下，别把剩下的歌全标成失败
+            val ok = try {
+                download(track)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
             if (!ok) failed++
             _progress.value = Progress(index + 1, tracks.size, track.title, failed)
         }
@@ -145,6 +180,9 @@ object SongCache {
             saveIndex()
             YunoLog.d("Cache", "cached ${track.title} (${track.id}) ${bytes / 1024 / 1024}MB")
             true
+        } catch (e: CancellationException) {
+            runCatching { tmp.deleteRecursively() }
+            throw e
         } catch (e: Exception) {
             runCatching { tmp.deleteRecursively() }
             YunoLog.e("Cache", "download failed ${track.title} (${track.id}): ${e.message}")
