@@ -516,6 +516,33 @@ private fun List<LyricLine>.withPhraseSpacing(): List<LyricLine> = map { line ->
         }
     }
     line.copy(words = out)
+}.also { lines -> lines.logSuspiciousChars() }
+
+/**
+ * 3.8.7-r：歌词里出现**增补平面字符 / 孤立代理项 / U+FFFD** 时打一行日志。
+ *
+ * 渲染层按 UTF-16 拆字时这些字符会变成豆腐块（3.8.7-r 已改按码点拆），
+ * 但源头到底是源站给了生僻字/emoji，还是传输解码坏了，只能靠日志定位。
+ */
+private fun List<LyricLine>.logSuspiciousChars() {
+    forEachIndexed { li, line ->
+        val text = line.plainText
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val len = Character.charCount(cp)
+            val kind = when {
+                cp > 0xFFFF -> "增补平面"
+                cp == 0xFFFD -> "替换字符"
+                cp in 0xD800..0xDFFF -> "孤立代理"
+                else -> null
+            }
+            if (kind != null) {
+                YunoLog.d("Lyrics", "line#$li 含$kind U+%04X：$text".format(cp))
+            }
+            i += len
+        }
+    }
 }
 
 private fun isCjk(ch: Char): Boolean =
