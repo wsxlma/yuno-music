@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -49,21 +48,11 @@ object SongCache {
         val done: Int,
         val total: Int,
         val title: String,
-        val failed: Int = 0,
-        val lastError: String? = null,
-        /** 1 = 下载；4 = 下载完之后的解密转存 */
-        val phase: Int = 1
+        val failed: Int = 0
     )
 
     private const val MANIFEST = "manifest.m3u8"
     private const val INDEX = "index.json"
-    /** 解密转存后的明文音频（3.8.0-r） */
-    private const val AUDIO_WAV = "audio.wav"
-    /** 单首解密转存的硬上限；超时就放弃，保留加密缓存 */
-    private const val DECRYPT_TIMEOUT_MS = 180_000L
-
-    @Volatile
-    private var lastFailure: String? = null
 
     private val headers = mapOf(
         "User-Agent" to
@@ -97,15 +86,7 @@ object SongCache {
 
     fun totalBytes(): Long = _entries.value.sumOf { it.bytes }
 
-    fun isCached(songId: String): Boolean =
-        localAudio(songId) != null || localManifest(songId) != null
-
-    /** 解密后的明文 WAV；存在则播放不需要任何授权（可真离线）。 */
-    fun localAudio(songId: String): File? {
-        if (!initialized) return null
-        val f = File(File(root, songId), AUDIO_WAV)
-        return f.takeIf { it.exists() && it.length() > 0 }
-    }
+    fun isCached(songId: String): Boolean = localManifest(songId) != null
 
     /** 本地清单；存在即可离线取流（授权另说）。 */
     fun localManifest(songId: String): File? {
@@ -114,11 +95,6 @@ object SongCache {
         return f.takeIf { it.exists() && it.length() > 0 }
     }
 
-    /**
-     * 整张歌单缓存 —— 3.8.4-r 回到 3.7.5-r 的直连路线：
-     * 一首一首顺序下，中间**不加任何等待**、不搞分批重跑、不在下载里做解密。
-     * 下载全部结束之后才单独跑一遍解密转存，它失败或超时都不影响下载结果。
-     */
     suspend fun downloadAll(tracks: List<Track>) {
         if (!initialized || tracks.isEmpty()) return
         _progress.value = Progress(0, tracks.size, "")
@@ -126,42 +102,27 @@ object SongCache {
         tracks.forEachIndexed { index, track ->
             val ok = runCatching { download(track) }.getOrDefault(false)
             if (!ok) failed++
-            _progress.value = Progress(
-                done = index + 1,
-                total = tracks.size,
-                title = track.title,
-                failed = failed,
-                lastError = if (ok) null else lastFailure
-            )
+            _progress.value = Progress(index + 1, tracks.size, track.title, failed)
         }
         delay(1500)
         _progress.value = null
-
-        // 下载已经全部结束；解密是额外的一遍，失败也只是保留加密缓存
-        runCatching { decryptAll(tracks) }
     }
 
-    /** 单首缓存：就是下载，不做别的（3.7.5-r 路线）。 */
     suspend fun download(track: Track): Boolean = mutex.withLock {
         if (!initialized) return@withLock false
         if (isCached(track.id)) return@withLock true
 
-        val leaseUrl = playbackApi.fetchStreamUrl(
+        val url = playbackApi.fetchStreamUrl(
             songId = track.id,
             allowAtmos = com.xiaoliu.yuno.core.network.AudioQuality.dolbyAtmosEnabled,
             quality = CachePref.toAudioQuality()
-        )
-        if (leaseUrl == null) {
-            lastFailure = "取流授权失败（可能被限流）"
-            YunoLog.e("Cache", "lease failed ${track.title} (${track.id})")
-            return@withLock false
-        }
+        ) ?: return@withLock false
 
         val tmp = File(root, ".tmp_${track.id}")
         tmp.deleteRecursively()
         tmp.mkdirs()
         try {
-            val manifestText = cacheManifest(leaseUrl, tmp, depth = 0)
+            val manifestText = cacheManifest(url, tmp, depth = 0)
             File(tmp, MANIFEST).writeText(manifestText, Charsets.UTF_8)
 
             val finalDir = File(root, track.id)
@@ -186,7 +147,6 @@ object SongCache {
             true
         } catch (e: Exception) {
             runCatching { tmp.deleteRecursively() }
-            lastFailure = e.message ?: e::class.simpleName
             YunoLog.e("Cache", "download failed ${track.title} (${track.id}): ${e.message}")
             false
         }
@@ -198,69 +158,12 @@ object SongCache {
         saveIndex()
     }
 
-    // ---------------- 解密转存 ----------------
-
-    /**
-     * 解密转存单独一遍（3.8.4-r）：只处理**已经缓存好**的目录，逐首限时。
-     * 不占下载用的锁、也不在下载流程里——所以它卡住也拖不慢下载。
-     * 失败或超时就保留加密分片与清单，播放链路照旧。
-     */
-    private suspend fun decryptAll(tracks: List<Track>) {
-        val targets = tracks.filter { localManifest(it.id) != null && localAudio(it.id) == null }
-        if (targets.isEmpty()) return
-        targets.forEachIndexed { index, track ->
-            _progress.value = Progress(
-                done = index + 1,
-                total = targets.size,
-                title = track.title,
-                phase = 4
-            )
-            runCatching { decryptOne(track) }
-        }
-        delay(1500)
-        _progress.value = null
-    }
-
-    private suspend fun decryptOne(track: Track) {
-        val dir = File(root, track.id)
-        val manifest = File(dir, MANIFEST)
-        if (!manifest.exists()) return
-        val manifestText = runCatching { manifest.readText(Charsets.UTF_8) }.getOrNull() ?: return
-        // 清单总时长：解完用它核对落盘是否完整
-        val expectedSeconds = Regex("#EXTINF:([0-9.]+)")
-            .findAll(manifestText)
-            .sumOf { it.groupValues[1].toDoubleOrNull() ?: 0.0 }
-            .takeIf { it > 0 }
-        val wav = File(dir, AUDIO_WAV)
-        val ok = withTimeoutOrNull(DECRYPT_TIMEOUT_MS) {
-            com.xiaoliu.yuno.core.playback.OfflineDecryptor.decryptToWav(
-                dir,
-                manifestText,
-                track.id,
-                wav,
-                expectedSeconds
-            )
-        } ?: false
-        if (!ok) {
-            // 半截的明文不能当缓存用
-            runCatching { wav.delete() }
-            return
-        }
-        // 明文已落盘：加密文件与清单都不再需要
-        dir.listFiles()?.forEach { if (it.name != AUDIO_WAV) it.delete() }
-        // 目录内容变了，索引里的字节数跟着更新
-        val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        _entries.value = _entries.value.map { if (it.id == track.id) it.copy(bytes = bytes) else it }
-        saveIndex()
-        YunoLog.d("Cache", "decrypted ${track.title} (${track.id}) ${bytes / 1024 / 1024}MB")
-    }
-
     // ---------------- 清单与媒体下载 ----------------
 
     /** 递归处理清单：master 清单先跟随第一个 variant，再逐行重写为本地文件名。 */
     private suspend fun cacheManifest(url: String, dir: File, depth: Int): String {
         if (depth > 1) throw IOException("manifest nesting too deep")
-        val text = getText(url)
+        val text = Http.get(url, headers)
         // FairPlay（skd:// + SAMPLE-AES）清单缓存下来也播不了，直接判失败，
         // 免得把一份解不了的加密文件写进磁盘（3.7.4-r 真机 65/65 失败根因）。
         if (!isWidevinePlayable(text)) {
@@ -345,19 +248,15 @@ object SongCache {
         val request = Request.Builder().url(url).get().apply {
             headers.forEach { (k, v) -> header(k, v) }
         }.build()
-        // 只打一次：失败不原地重试，交给 downloadAll 的下一遍
         Http.client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            val body = resp.body ?: throw IOException("empty body")
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: $url")
+            val body = resp.body ?: throw IOException("empty body: $url")
             target.parentFile?.mkdirs()
             body.byteStream().use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
             }
         }
     }
-
-    /** 清单文本：同样只打一次。 */
-    private suspend fun getText(url: String): String = Http.get(url, headers)
 
     // ---------------- 索引 ----------------
 

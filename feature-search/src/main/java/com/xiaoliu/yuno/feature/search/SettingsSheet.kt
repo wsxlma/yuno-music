@@ -267,10 +267,10 @@ fun SettingsSheet(
 
                     cacheProgress?.let { p ->
                         Text(
-                            text = when {
-                                p.phase == 4 -> "正在解密转存 ${p.done}/${p.total}：${p.title}"
-                                p.done < p.total -> "正在缓存 ${p.done}/${p.total}：${p.title}"
-                                else -> "缓存完成" + if (p.failed > 0) "，失败 ${p.failed} 首" else ""
+                            text = if (p.done < p.total) {
+                                "正在缓存 ${p.done}/${p.total}：${p.title}"
+                            } else {
+                                "缓存完成" + if (p.failed > 0) "，失败 ${p.failed} 首" else ""
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
