@@ -95,11 +95,9 @@ class PlaylistDetailViewModel(
     /** 插播到下一首 */
     fun playNext(track: Track) = controller.playNext(track)
 
-    /** 缓存整张歌单（已缓存的自动跳过） */
+    /** 缓存整张歌单（已缓存的自动跳过）。3.8.6-r：走应用级作用域，退出页面不中断下载。 */
     fun downloadAll() {
-        viewModelScope.launch {
-            val tracks = _state.value.detail?.tracks ?: return@launch
-            SongCache.downloadAll(tracks)
-        }
+        val tracks = _state.value.detail?.tracks ?: return
+        SongCache.startDownloadAll(tracks)
     }
 }
